@@ -67,3 +67,26 @@ export function requireId(v) {
 
 /** Kode error Postgres yang sering muncul */
 export const PG = { UNIQUE: '23505', CHECK: '23514' };
+
+export function requireCode(v, field = 'pairing_code') {
+  if (typeof v !== 'string') fail(`${field} wajib diisi.`);
+  const t = v.trim().toUpperCase();
+  if (!/^[A-Z0-9-]{4,32}$/.test(t)) fail(`${field} harus berupa huruf/angka/tanda hubung (4–32 karakter).`);
+  return t;
+}
+
+/** Token pairing reverse-claim: 6 digit angka (strip spasi/tanda hubung). */
+export function requirePairToken(v, field = 'pairing_token') {
+  if (typeof v !== 'string') fail(`${field} wajib diisi.`);
+  const t = v.trim().replace(/[\s-]/g, '');
+  if (!/^\d{6}$/.test(t)) fail(`${field} harus berupa 6 digit angka.`);
+  return t;
+}
+
+/** hardware_id (MAC address ESP32): AA:BB:CC:DD:EE:FF (case-insensitive). */
+export function requireHardwareId(v, field = 'hardware_id') {
+  if (typeof v !== 'string') fail(`${field} wajib diisi.`);
+  const t = v.trim().toUpperCase();
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(t)) fail(`${field} tidak valid.`);
+  return t;
+}

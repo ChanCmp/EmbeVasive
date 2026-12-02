@@ -25,12 +25,28 @@ export async function getCurrentUser(req) {
   return data.user;
 }
 
-/** Perangkat milik user yang login (null bila belum menghubungkan perangkat). */
-export async function getCurrentDevice(req) {
+/** Semua perangkat milik user (urut id). */
+export async function getUserDevices(userId) {
+  const client = getServiceClient();
+  const { data, error } = await client
+    .from('devices').select('*').eq('user_id', userId).order('id');
+  if (error) throw error;
+  return data;
+}
+
+/** Perangkat milik user yang login; null bila tidak ada (bukan 404 — dipakai AppShell gate). */
+export async function getCurrentDevices(req) {
+  const user = await getCurrentUser(req);
+  return getUserDevices(user.id);
+}
+
+/** Satu perangkat milik user yang login; 404 bila tidak ada (dipakai route single-device). */
+export async function getCurrentDeviceById(req, deviceId) {
   const user = await getCurrentUser(req);
   const { data, error } = await getServiceClient()
-    .from('devices').select('*').eq('user_id', user.id).order('id').limit(1).maybeSingle();
+    .from('devices').select('*').eq('id', deviceId).eq('user_id', user.id).maybeSingle();
   if (error) throw error;
+  if (!data) fail('Perangkat tidak ditemukan.', 404);
   return data;
 }
 

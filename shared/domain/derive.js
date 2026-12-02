@@ -21,11 +21,16 @@ export function deviceView(dev, feedings) {
     .reduce((s, f) => s + Number(f.dispensed_g), 0);
   const remaining = Math.max(0, dev.hopper_capacity_g - sinceRefill);
   const estPct = (remaining / dev.hopper_capacity_g) * 100;
-  // jumlah per sesi acak, jadi pemakaian harian = rata-rata berat yang jatuh 7 hari terakhir
+  // rata-rata per hari sepanjang rentang SESUAINYA — kalau hanya ada 2 sesi dalam 2 hari
+  // terakhir, jangan bagianya 7 (days_left meleset tinggi)
   const weekAgo = Date.now() - 7 * DAY;
-  const dailyUse = feedings
-    .filter((f) => new Date(f.scheduled_at).getTime() >= weekAgo)
-    .reduce((s, f) => s + Number(f.dispensed_g), 0) / 7;
+  const window = feedings.filter((f) => new Date(f.scheduled_at).getTime() >= weekAgo);
+  let dailyUse = 0;
+  if (window.length) {
+    const oldest = Math.min(...window.map((f) => new Date(f.scheduled_at).getTime()));
+    const days = Math.max(1, (Date.now() - oldest) / DAY);
+    dailyUse = window.reduce((s, f) => s + Number(f.dispensed_g), 0) / days;
+  }
   const pct = dev.hopper_level_pct != null ? Number(dev.hopper_level_pct) : estPct;
   return {
     ...dev,

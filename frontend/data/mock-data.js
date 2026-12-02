@@ -39,6 +39,7 @@ function createDB() {
     id: 1,
     user_id: users[0].id,
     name: 'Feeder Ruang Tamu',
+    pairing_code: 'FEED-DEMO-01',
     api_key_hash: '(hash sha-256)',
     paired_at: atTime(30, '19:42').toISOString(),
     last_seen_at: new Date(now.getTime() - 20 * 1000).toISOString(),
@@ -48,6 +49,21 @@ function createDB() {
     hopper_refilled_at: atTime(16, '20:10').toISOString(),
     hopper_level_pct: 22, // dari sensor ultrasonik
     hopper_read_at: new Date(now.getTime() - 60 * 1000).toISOString(),
+  },
+  {
+    id: 2,
+    user_id: null, // BELUM terhubung — contoh perangkat baru yang bisa di-claim
+    name: 'Feeder Kamar',
+    pairing_code: 'FEED-DEMO-02',
+    api_key_hash: '(hash sha-256)',
+    paired_at: null,
+    last_seen_at: null,
+    bowl_weight_g: null,
+    bowl_read_at: null,
+    hopper_capacity_g: 2000,
+    hopper_refilled_at: null,
+    hopper_level_pct: null,
+    hopper_read_at: null,
   }];
 
   const pets = [{
@@ -63,10 +79,10 @@ function createDB() {
 
   // Jadwal hanya jam + aktif. Lama servo membuka dropper diatur di firmware.
   const feeding_schedule = [
-    { id: 1, device_id: 1, feed_time: '07:00', is_active: true },
-    { id: 2, device_id: 1, feed_time: '12:00', is_active: true },
-    { id: 3, device_id: 1, feed_time: '17:00', is_active: true },
-    { id: 4, device_id: 1, feed_time: '21:00', is_active: true },
+    { id: 1, device_ids: [1], feed_time: '07:00', is_active: true },
+    { id: 2, device_ids: [1], feed_time: '12:00', is_active: true },
+    { id: 3, device_ids: [1], feed_time: '17:00', is_active: true },
+    { id: 4, device_ids: [1], feed_time: '21:00', is_active: true },
   ];
 
   // ---- feedings: 21 hari terakhir
@@ -112,5 +128,5 @@ function createDB() {
   devices[0].bowl_weight_g = last.leftover_g != null ? last.leftover_g : last.dispensed_g;
   devices[0].bowl_read_at = new Date(now.getTime() - 15 * 1000).toISOString();
 
-  return { users, devices, pets, feeding_schedule, feedings };
+  return { users, devices, pets, feeding_schedule, feedings, device_archive: [] };
 }

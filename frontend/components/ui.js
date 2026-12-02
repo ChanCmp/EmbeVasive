@@ -73,15 +73,27 @@ export function NotifItem({ n, style }) {
   );
 }
 
-/** Foto pet yang bisa diklik untuk unggah/ganti. */
-export function PetPhoto({ pet, className = '' }) {
+/** Foto pet: interaktif di /pet, atau readOnly (tampil saja) di Ringkasan. */
+export function PetPhoto({ pet, className = '', onClick, readOnly = false }) {
   const { pickPhoto, photoBusy } = useApp();
+  if (readOnly) {
+    return (
+      <div className={`hero-pet hero-pet-ro ${className}`.trim()} aria-label={`Foto ${pet.name}`}>
+        {pet.photo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element -- data URL / URL Supabase Storage
+          <img src={pet.photo_url} alt={`Foto ${pet.name}`} />
+        ) : (
+          <span className="hero-pet-ph"><Icon name="paw" /></span>
+        )}
+      </div>
+    );
+  }
   const action = pet.photo_url ? 'Ganti' : 'Unggah';
   return (
     <button
       type="button"
       className={`hero-pet ${className} ${photoBusy ? 'busy' : ''}`.trim()}
-      onClick={pickPhoto}
+      onClick={onClick || pickPhoto}
       aria-label={`${action} foto ${pet.name}`}
       aria-busy={photoBusy || undefined}
       title={`${action} foto`}

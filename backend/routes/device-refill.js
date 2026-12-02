@@ -1,10 +1,13 @@
-// POST /api/device/refill → hopper dianggap penuh lagi (sensor ultrasonik belum terpasang)
-import { getCurrentDevice, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json } from '@/backend/http';
+// POST /api/device/refill  body: { device_id } → hopper dianggap penuh lagi (sensor ultrasonik belum terpasang)
+import { getCurrentUser, getServiceClient } from '@/backend/supabase';
+import { handle, json, readJson, requireId } from '@/backend/http';
+import { ownedDeviceOrFail } from '@/backend/data';
 
 export const POST = handle(async (req) => {
-  const dev = await getCurrentDevice(req);
-  if (!dev) fail('Perangkat belum terdaftar.', 404);
+  const user = await getCurrentUser(req);
+  const { device_id } = await readJson(req);
+  const id = requireId(device_id);
+  const dev = await ownedDeviceOrFail(user.id, id);
 
   const now = new Date().toISOString();
   const { data, error } = await getServiceClient()

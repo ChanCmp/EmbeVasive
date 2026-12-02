@@ -1,19 +1,31 @@
 -- =========================================================
 -- Pet Feeder — data contoh untuk demo
--- Jalankan SETELAH schema.sql. Aman dijalankan ulang: semua data perangkat dihapus
--- (akun login tetap ada, tapi sambungan akun ↔ perangkat ikut lepas).
+-- Jalankan SETELAH schema.sql. Data perangkat dihapus lalu diisi ulang
+-- (akun login tetap ada, sambungan akun ↔ perangkat ikut lepas).
 --
 -- Dua perangkat, keduanya BELUM punya pemilik. Hubungkan lewat dashboard
--- (masuk → isi ID perangkat):
---   ID 1  Feeder Ruang Tamu  (pet Mochi, nafsu makan sedang turun)
---   ID 2  Feeder Kamar       (pet Kopi, normal)
---
+-- (masuk → Hubungkan perangkat → kode pairing):
+--   Feeder Ruang Tamu  (pet Mochi, nafsu makan sedang turun)  kode pairing: FEED-DEMO-01
+--   Feeder Kamar       (pet Kopi, normal)                     kode pairing: FEED-DEMO-02
 -- API key alat demo (dipakai simulator / requests.http di Fase 4–5):
 --   ID 1: pf_demo_7c1e0a2f9b4d4e8a8f3c6b5a1d2e0f9c
 --   ID 2: pf_demo_2b8d4f1a6c3e4a9b8e7d5c4b3a2f1e0d
 -- Yang disimpan di DB hanya hash SHA-256-nya. Ganti lewat halaman Perangkat
 -- ("Buat key baru") sebelum dipakai serius.
+--
+-- Jadwal dibuat user dari dashboard setelah klaim (tidak di-seed — schedules
+-- butuh user_id, yang baru pasti setelah klaim). Riwayat feedings tetap menunjukkan
+-- sesi makan tanpa schedule_id.
 -- =========================================================
+
+-- Guard: file ini MENGHAPUS data perangkat (truncate) — hanya jalan saat flag eksplisit "app.allow_drop" == 'true'.
+-- Jalankan satu baris dulu di session SQL Editor: select set_config('app.allow_drop', 'true', false);
+DO $$
+begin
+  if current_setting('app.allow_drop', true) is distinct from 'true' then
+    raise exception 'seed.sql MENGHAPUS data perangkat — diblokir. Jalankan select set_config(''app.allow_drop'', ''true'', false); di session lalu re-run.';
+  end if;
+end $$;
 
 do $$
 declare
@@ -28,15 +40,17 @@ declare
   v_ratio  numeric;
   v_done   boolean;
   v_last   record;
+  v_times  time[] := array['07:00'::time, '12:00'::time, '17:00'::time, '21:00'::time];
 begin
   -- public.users tidak dikosongkan: barisnya milik akun Supabase Auth
-  truncate public.feedings, public.feeding_schedule, public.pets, public.devices
+  truncate public.feedings, public.schedule_device, public.feeding_schedule, public.pets, public.devices
     restart identity cascade;
 
   for v_i in 1..2 loop
-  insert into public.devices (name, api_key_hash, paired_at, last_seen_at,
+  insert into public.devices (name, pairing_code, api_key_hash, paired_at, last_seen_at,
                               hopper_capacity_g, hopper_refilled_at, hopper_level_pct, hopper_read_at)
   values ((array['Feeder Ruang Tamu', 'Feeder Kamar'])[v_i],
+          (array['FEED-DEMO-01', 'FEED-DEMO-02'])[v_i],
           encode(sha256(((array['pf_demo_7c1e0a2f9b4d4e8a8f3c6b5a1d2e0f9c',
                                 'pf_demo_2b8d4f1a6c3e4a9b8e7d5c4b3a2f1e0d'])[v_i])::bytea), 'hex'),
           now() - interval '30 days', now(),
@@ -45,24 +59,21 @@ begin
 
   insert into public.pets (device_id, name) values (v_dev, (array['Mochi', 'Kopi'])[v_i]) returning id into v_pet;
 
-  insert into public.feeding_schedule (device_id, feed_time)
-  values (v_dev, '07:00'), (v_dev, '12:00'), (v_dev, '17:00'), (v_dev, '21:00');
-
   -- 21 hari riwayat; berat yang jatuh acak 15–35 g, normalnya dimakan 86–98%
   for v_d in reverse 21..0 loop
-    for v_s in select id, feed_time from public.feeding_schedule where device_id = v_dev order by feed_time loop
-      v_t := ((v_today - v_d) + v_s.feed_time) at time zone 'Asia/Jakarta';
+    foreach v_s in array v_times loop
+      v_t := ((v_today - v_d) + v_s) at time zone 'Asia/Jakarta';
       continue when v_t > now();
 
       v_done  := now() - v_t >= interval '30 minutes';
       v_disp  := round((15 + random() * 20)::numeric, 1);
       v_ratio := 0.86 + random() * 0.12;
-      if v_i = 1 and v_d = 9 and v_s.feed_time = '17:00' then
+      if v_i = 1 and v_d = 9 and v_s = '17:00'::time then
         v_ratio := 0.38;                                   -- satu kejadian "Parah"
       end if;
 
       insert into public.feedings (device_id, pet_id, schedule_id, scheduled_at, dispensed_g, leftover_g, synced_at)
-      values (v_dev, v_pet, v_s.id, v_t, v_disp,
+      values (v_dev, v_pet, null, v_t, v_disp,
               case when v_done then round(v_disp * (1 - v_ratio), 1) end,
               v_t + case when v_done then interval '30 minutes 5 seconds' else interval '5 seconds' end);
     end loop;

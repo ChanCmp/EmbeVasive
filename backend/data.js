@@ -1,14 +1,15 @@
 import 'server-only';
-/* Query baca yang dipakai beberapa Route Handler GET.
+/* Query baca yang dipakai Route Handlers.
    Angka turunan (stok, consumed/baseline/drop) dihitung di sini, bukan di browser. */
-import { getCurrentDevice, getCurrentPet, getServiceClient } from '@/backend/supabase';
+import { getCurrentPet, getServiceClient } from '@/backend/supabase';
 import { fail } from '@/backend/http';
 import { classifyAll } from '@/shared/domain/severity';
-import { deviceView } from '@/shared/domain/derive';
+import { deviceView, normalizeSchedule } from '@/shared/domain/derive';
+import { nextFeeding } from '@/shared/domain/next-feed';
 
 const DAY = 86400000;
 const BASELINE_EXTRA_DAYS = 14; // riwayat tambahan supaya baseline (10 sesi normal) bisa dihitung
-const FEEDING_COLS = 'id, schedule_id, scheduled_at, dispensed_g, leftover_g, status, synced_at';
+const FEEDING_COLS = 'id, schedule_id, device_id, pet_id, scheduled_at, dispensed_g, leftover_g, status, synced_at';
 
 const num = (v) => (v == null ? null : Number(v));
 const toFeeding = (f) => ({ ...f, dispensed_g: num(f.dispensed_g), leftover_g: num(f.leftover_g) });
@@ -25,17 +26,56 @@ export async function q(builder) {
   return data;
 }
 
-/** Perangkat milik user yang login. Milik orang lain / tidak ada → 404 yang sama (tidak membocorkan keberadaannya). */
-export async function deviceOrFail(req) {
-  const dev = await getCurrentDevice(req);
-  if (!dev) fail('Perangkat tidak ditemukan.', 404);
-  return dev;
+/** Device milik user; 404 bila tidak ada (ownership check). */
+export async function ownedDeviceOrFail(userId, deviceId) {
+  const { data, error } = await getServiceClient()
+    .from('devices').select('*').eq('id', deviceId).eq('user_id', userId).maybeSingle();
+  if (error) throw error;
+  if (!data) fail('Perangkat tidak ditemukan.', 404);
+  return data;
 }
 
+/** Pet milik device; 404 bila tidak ada (untuk route alat: pet harus ada). */
 export async function petOrFail(deviceId) {
   const pet = await getCurrentPet(deviceId);
   if (!pet) fail('Pet belum terdaftar. Jalankan database/seed.sql.', 404);
   return pet;
+}
+
+/** Schedule milik user + daftar device_id yang terpaut (urut jam). */
+export async function userSchedulesWithLinks(userId) {
+  const db = getServiceClient();
+  const schedules = await q(db.from('feeding_schedule').select('*').eq('user_id', userId).order('feed_time'));
+  if (!schedules.length) return [];
+  const links = await q(db.from('schedule_device').select('schedule_id, device_id')
+    .in('schedule_id', schedules.map((s) => s.id)));
+  const bySchedule = new Map();
+  for (const l of links) {
+    if (!bySchedule.has(l.schedule_id)) bySchedule.set(l.schedule_id, []);
+    bySchedule.get(l.schedule_id).push(l.device_id);
+  }
+  return schedules.map((s) => ({ ...normalizeSchedule(s), device_ids: (bySchedule.get(s.id) || []).sort((a, b) => a - b) }));
+}
+
+/** Validasi kepemilikan devices; 404 bila ada yang tidak milik user. */
+export async function assertOwnedDevices(userId, deviceIds) {
+  if (!deviceIds.length) return;
+  const found = await q(getServiceClient().from('devices').select('id').in('id', deviceIds).eq('user_id', userId));
+  if (found.length !== deviceIds.length) fail('Device tidak ditemukan.', 404);
+}
+
+/** Ganti keterkaitan devices untuk sebuah schedule (validasi kepemilikan devices). */
+export async function replaceScheduleDeviceLinks(userId, scheduleId, deviceIds) {
+  const db = getServiceClient();
+  if (!deviceIds.length) {
+    await q(db.from('schedule_device').delete().eq('schedule_id', scheduleId));
+    return;
+  }
+  const found = await q(db.from('devices').select('id').in('id', deviceIds).eq('user_id', userId));
+  if (found.length !== deviceIds.length) fail('Device tidak ditemukan.', 404);
+  await q(db.from('schedule_device').delete().eq('schedule_id', scheduleId));
+  const { error } = await db.from('schedule_device').insert(deviceIds.map((device_id) => ({ schedule_id: scheduleId, device_id })));
+  if (error) throw error;
 }
 
 export async function feedingsSince(petId, fromMs) {
@@ -50,8 +90,8 @@ export async function classifiedFeedings(pet, days) {
   return classifyAll(rows, pet, { keepStatus: true });
 }
 
-/** Baris devices + status stok/online. api_key_hash tidak pernah dikirim ke browser. */
-export async function deviceWithStock(dev, pet) {
+/** Satu device + data turunan (stok/online/next feed). api_key_hash dihapus. */
+export async function deviceWithView(dev, pet, schedulesWithLinks) {
   const weekAgo = Date.now() - 7 * DAY;
   const refilled = dev.hopper_refilled_at ? new Date(dev.hopper_refilled_at).getTime() : weekAgo;
   const { api_key_hash, ...safe } = dev;
@@ -61,5 +101,22 @@ export async function deviceWithStock(dev, pet) {
     hopper_level_pct: num(dev.hopper_level_pct),
     hopper_capacity_g: num(dev.hopper_capacity_g),
   };
-  return deviceView(row, await feedingsSince(pet.id, Math.min(weekAgo, refilled)));
+  const feedings = pet ? await feedingsSince(pet.id, Math.min(weekAgo, refilled)) : [];
+  const view = deviceView(row, feedings);
+  const linked = (schedulesWithLinks || []).filter((s) => s.device_ids.includes(dev.id));
+  const next = nextFeeding(linked);
+  return {
+    ...view,
+    pet: pet ? { id: pet.id, name: pet.name, photo_url: pet.photo_url } : null,
+    next_feed: next ? { feed_time: next.feed_time, at: next.at } : null,
+  };
 }
+
+export async function deviceWithPetView(userId, deviceId, { requirePet = false } = {}) {
+  const dev = await ownedDeviceOrFail(userId, deviceId);
+  const pet = await getCurrentPet(dev.id);
+  if (!pet && requirePet) fail('Pet belum terdaftar. Jalankan database/seed.sql.', 404);
+  const schedules = await userSchedulesWithLinks(userId);
+  return { dev: await deviceWithView(dev, pet, schedules), pet };
+}
+

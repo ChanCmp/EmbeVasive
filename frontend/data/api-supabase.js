@@ -44,31 +44,32 @@ export async function signUp(email, password) {
   return !!data.session;
 }
 export const signOut = () => sb().auth.signOut();
-export const claimDevice = (device_id) => call('POST', '/api/device/claim', { device_id });
+export const claimDevice = (pairing_code) => call('POST', '/api/device/claim', { pairing_code });
 
 // ------------------------------------------------------------------ baca
 export const getSession = () => call('GET', '/api/user');
-export const getDevice = () => call('GET', '/api/device');
-export const getPet = () => call('GET', '/api/pet');
+export const getDevice = (device_id) => call('GET', `/api/devices/${device_id}`);
+export const getPet = (device_id) => call('GET', `/api/pet?device_id=${device_id}`);
 export const getSchedules = () => call('GET', '/api/schedules');
-export const getFeedings = ({ days = 7 } = {}) => call('GET', `/api/feedings?days=${days}`);
-export const getBaseline = async () => (await call('GET', '/api/pet/baseline')).baseline_pct;
-
-export async function getNotifications() {
+export const getFeedings = (device_id, { days = 7 } = {}) => call('GET', `/api/feedings?device_id=${device_id}&days=${days}`);
+export const getBaseline = async (device_id) => (await call('GET', `/api/pet/baseline?device_id=${device_id}`)).baseline_pct;
+export const getNotifications = async (device_id) => {
   const read = readIds();
-  return (await call('GET', '/api/notifications')).map((n) => ({ ...n, read: read.has(n.id) }));
-}
+  return (await call('GET', `/api/notifications?device_id=${device_id}`)).map((n) => ({ ...n, read: read.has(n.id) }));
+};
 
 // ------------------------------------------------------------------ tulis
-export const addSchedule = ({ feed_time }) => call('POST', '/api/schedules', { feed_time });
+export const addSchedule = ({ feed_time, device_ids }) => call('POST', '/api/schedules', { feed_time, device_ids });
 export const updateSchedule = (id, patch) => call('PATCH', `/api/schedules/${id}`, patch);
 export const deleteSchedule = (id) => call('DELETE', `/api/schedules/${id}`);
-export const updatePet = (patch) => call('PATCH', '/api/pet', patch);
-export const uploadPetPhoto = async (blob) => (await call('POST', '/api/pet/photo', blob)).photo_url;
-export const removePetPhoto = () => call('DELETE', '/api/pet/photo');
-export const markRefilled = () => call('POST', '/api/device/refill');
-export const updateDevice = (patch) => call('PATCH', '/api/device', patch);
-export const regenerateApiKey = async () => (await call('POST', '/api/device/api-key')).api_key;
+export const updatePet = (device_id, patch) => call('PATCH', '/api/pet', { device_id, ...patch });
+export const deletePet = (device_id) => call('DELETE', '/api/pet?device_id=' + device_id);
+export const uploadPetPhoto = async (device_id, blob) => await call('POST', `/api/pet/photo?device_id=${device_id}`, blob);
+export const removePetPhoto = (device_id) => call('DELETE', `/api/pet/photo?device_id=${device_id}`);
+export const markRefilled = (device_id) => call('POST', '/api/device/refill', { device_id });
+export const updateDeviceName = (device_id, name) => call('PATCH', `/api/devices/${device_id}`, { name });
+export const unpairDevice = (device_id) => call('POST', '/api/device/unpair', { device_id });
+export const regenerateApiKey = async (device_id) => (await call('POST', '/api/device/api-key', { device_id })).api_key;
 
 // status dibaca tetap di browser (belum ada kolom/tabel di DB)
 export const markNotificationRead = async (id) => { addReadIds([id]); return true; };
@@ -84,3 +85,4 @@ export function subscribe(cb) {
     .subscribe();
   return () => { sb().removeChannel(channel); };
 }
+export const createPairToken = () => call('POST', '/api/device/pair-token', {});

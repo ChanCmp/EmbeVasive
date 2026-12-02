@@ -12,6 +12,7 @@ export const POST = handle(async (req) => {
   const dispensed_g = requireNumber(body.dispensed_g, 'dispensed_g', 0, 1000);
   const at = typeof body.scheduled_at === 'string' ? new Date(body.scheduled_at) : null;
   if (!at || Number.isNaN(at.getTime())) fail('scheduled_at harus tanggal ISO 8601, mis. "2026-10-20T07:00:00+07:00".');
+  if (at.getTime() > Date.now() + 5 * 60 * 1000) fail('scheduled_at tidak boleh di masa depan.', 400);
 
   const pet = await petOrFail(dev.id);
   const db = getServiceClient();
@@ -19,8 +20,9 @@ export const POST = handle(async (req) => {
   let schedule_id = null;
   if (body.schedule_id != null) {
     schedule_id = requireId(body.schedule_id);
-    const s = await q(db.from('feeding_schedule').select('id').eq('id', schedule_id).eq('device_id', dev.id).maybeSingle());
-    if (!s) fail('Jadwal tidak ditemukan untuk alat ini.', 404);
+    const linked = await q(db.from('schedule_device').select('schedule_id')
+      .eq('schedule_id', schedule_id).eq('device_id', dev.id).maybeSingle());
+    if (!linked) fail('Jadwal tidak ditemukan untuk alat ini.', 404);
   }
 
   const { data, error } = await db.from('feedings')

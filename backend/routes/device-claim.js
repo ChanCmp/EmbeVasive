@@ -1,26 +1,54 @@
-// POST /api/device/claim  body: { device_id } → hubungkan perangkat yang belum punya pemilik ke user yang login.
-// Perangkat milik orang lain dibalas 404 yang sama dengan ID yang tidak ada, jadi keberadaannya tidak bocor.
-// shortcut: kode = ID perangkat (mudah ditebak), ganti dengan kode pairing acak sebelum dipakai publik.
+// POST /api/device/claim  body: { pairing_code }
+//   Klaim perangkat lewat kode pairing. Saat klaim:
+//   - perangkat dihubungkan ke user (user_id + paired_at)
+//   - pairing_code DIREGENERASI (kode lama tidak berlaku lagi)
+//   - api_key DI-rotate; key asli hanya dikembalikan SEKALI (hanya hash disimpan)
+//   - 404 bila kode tidak ditemukan atau perangkat sudah diklaim oleh orang lain
+//     (keberadaan perangkat tidak bocor)
+import { createHash, randomBytes } from 'node:crypto';
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, readJson, requireId } from '@/backend/http';
-import { q } from '@/backend/data';
+import { fail, handle, json, readJson, requireCode } from '@/backend/http';
+
+const CODE_RE = /^[A-Z0-9-]{4,32}$/;
+function newCode() {
+  return 'FEED-' + randomBytes(6).toString('hex').toUpperCase().slice(0, 8);
+}
 
 export const POST = handle(async (req) => {
   const user = await getCurrentUser(req);
-  const id = requireId((await readJson(req)).device_id);
+  const body = await readJson(req);
+  const code = requireCode(body.pairing_code);
+
   const db = getServiceClient();
+  const { data: device, error } = await db.from('devices')
+    .select('id, name, pairing_code, user_id')
+    .eq('pairing_code', code)
+    .maybeSingle();
+  if (error) throw error;
+  if (!device) fail('Kode pairing tidak ditemukan.', 404);
 
-  const dev = await q(db.from('devices').select('id, user_id').eq('id', id).maybeSingle());
-  if (!dev || (dev.user_id && dev.user_id !== user.id)) fail('Perangkat tidak ditemukan.', 404);
-  if (dev.user_id === user.id) return json({ device_id: id });
+  if (device.user_id === user.id) return json({ device_id: device.id });
+  if (device.user_id) fail('Kode pairing tidak ditemukan.', 404);
 
-  const mine = await q(db.from('devices').select('id').eq('user_id', user.id).limit(1).maybeSingle());
-  if (mine) fail('Akun ini sudah terhubung ke perangkat lain.', 409);
+  // pet default bila perangkat baru (feeder selalu butuh pet untuk dipantau)
+  const { data: existingPet } = await db.from('pets').select('id').eq('device_id', device.id).maybeSingle();
+  if (!existingPet) {
+    await db.from('pets').insert({ device_id: device.id, name: 'Pet' });
+  }
 
-  // bersyarat user_id IS NULL: kalau ada yang mengklaim duluan, tidak ada baris yang berubah
-  const claimed = await q(db.from('devices')
-    .update({ user_id: user.id, paired_at: new Date().toISOString() })
-    .eq('id', id).is('user_id', null).select('id'));
-  if (!claimed.length) fail('Perangkat tidak ditemukan.', 404);
-  return json({ device_id: id }, 201);
+  const newApiKey = 'pf_live_' + randomBytes(20).toString('hex');
+  const newHash = createHash('sha256').update(newApiKey).digest('hex');
+  const newCode_ = newCode();
+  const { error: updateError } = await db.from('devices')
+    .update({
+      user_id: user.id,
+      paired_at: new Date().toISOString(),
+      api_key_hash: newHash,
+      pairing_code: newCode_,
+      // kode pairing lama langsung tidak berlaku (tersimpan di row devices saja)
+    })
+    .eq('id', device.id);
+  if (updateError) throw updateError;
+
+  return json({ device_id: device.id, device_name: device.name, pairing_code: newCode_, api_key: newApiKey }, 201);
 });

@@ -18,3 +18,7 @@ next-env.d.ts
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Firmware secrets (per-device, never committed)
+secrets.h
+firmware/*/secrets.h
