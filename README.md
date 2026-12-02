@@ -2,6 +2,22 @@
 
 IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, feeding schedules, and hopper stock monitoring. Uses a Captive Portal + 6-digit reverse-claim flow so the ESP32 can be paired without an onboard display or QR label, with full Indonesian / English (`ID` / `EN`) UI switching.
 
+## Screenshots
+
+### Desktop
+
+![PawFeeder Dashboard](docs/screenshots/dashboard-desktop.png)
+
+| Feeding History | Feeding Schedule |
+| :---: | :---: |
+| ![Feeding History](docs/screenshots/history-desktop.png) | ![Feeding Schedule](docs/screenshots/schedule-desktop.png) |
+
+### Mobile
+
+| Mobile Dashboard | Mobile Notifications |
+| :---: | :---: |
+| <img src="docs/screenshots/dashboard-mobile.png" alt="Mobile Dashboard" width="280" /> | <img src="docs/screenshots/notifications-mobile.png" alt="Mobile Notifications" width="280" /> |
+
 ## Downloads
 
 Pre-packaged archives are available under **[Releases](https://github.com/ChanCmp/EmbeVasive/releases)**:
