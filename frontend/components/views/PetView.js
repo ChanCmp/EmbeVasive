@@ -4,17 +4,18 @@ import Icon from '@/frontend/components/Icon';
 import Modal from '@/frontend/components/Modal';
 import { useApp } from '@/frontend/components/AppShell';
 import { useAction, useData } from '@/frontend/components/hooks';
-import { Loading, LoadError, PetPhoto, SevBadge, Topbar } from '@/frontend/components/ui';
-import { claimDevice, deletePet, getDevice, getFeedings, getPet, removePetPhoto, updatePet } from '@/frontend/data/api';
-import { BASELINE_WINDOW, classifyAll, SEVERITY_META } from '@/shared/domain/severity';
+import { Loading, LoadError, PetPhoto } from '@/frontend/components/ui';
+import { deletePet, getDevice, getFeedings, getPet, removePetPhoto, updatePet } from '@/frontend/data/api';
+import { classifyAll } from '@/shared/domain/severity';
 import { fmtDate, fmtTime } from '@/frontend/utils/format';
+import { sevLabel } from '@/frontend/utils/i18n';
 
-const TITLE = 'Profil Pet';
-const LETTER = { normal: 'N', watch: 'R', moderate: 'S', urgent: '!' };
 const FIELDS = ['name', 'watch_pct', 'moderate_pct', 'urgent_pct', 'moderate_session'];
 
 export default function PetView() {
-  const { pickPhoto, photoBusy, deviceId, devices, refresh, toast } = useApp();
+  const { pickPhoto, photoBusy, deviceId, devices, refresh, toast, lang = 'id' } = useApp();
+  const en = lang === 'en';
+  const title = en ? 'Pet Profile' : 'Profil Pet';
   const [busy, run] = useAction();
   const [edits, setEdits] = useState({}); // hanya field yang diubah user & belum disimpan
   const [err, setErr] = useState('');
@@ -45,8 +46,8 @@ export default function PetView() {
     urgent: sim.filter((f) => f.status === 'urgent').length,
   }), [sim]);
 
-  if (state.error && !state.data) return <LoadError title={TITLE} message={state.error} />;
-  if (!state.data) return <Loading title={TITLE} />;
+  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (!state.data) return <Loading title={title} />;
   const orderOk = draft ? draft.watch_pct < draft.moderate_pct && draft.moderate_pct < draft.urgent_pct : true;
   const dirty = draft && pet ? FIELDS.some((k) => draft[k] !== pet[k]) : false;
   const hasPet = !!(pet && draft && pet.name && pet.name.trim());
@@ -55,15 +56,22 @@ export default function PetView() {
   const deviceName = (dev && dev.name) || (currentDevice ? currentDevice.name : '');
   const connState = dev ? (dev.online ? 'online' : (dev.connecting ? 'connecting' : 'offline')) : 'offline';
   const connColor = connState === 'online' ? 'var(--st-normal)' : connState === 'connecting' ? 'var(--st-watch)' : 'var(--st-urgent)';
-  const connLabel = connState === 'online' ? 'Terhubung' : connState === 'connecting' ? 'Sedang menghubungkan' : 'Tidak terhubung';
+  const connLabel = connState === 'online'
+    ? (en ? 'Connected' : 'Terhubung')
+    : connState === 'connecting'
+      ? (en ? 'Connecting' : 'Sedang menghubungkan')
+      : (en ? 'Disconnected' : 'Tidak terhubung');
   const set = (k, v) => { setEdits((d) => ({ ...d, [k]: v })); setErr(''); };
 
   const onSubmit = async (e) => {
     e.preventDefault();
     const name = draft.name.trim();
-    if (!name) return setErr('Nama wajib diisi.');
+    if (!name) return setErr(en ? 'Name is required.' : 'Nama wajib diisi.');
     const { watch_pct, moderate_pct, urgent_pct, moderate_session } = draft;
-    const ok = await run(() => updatePet(deviceId, { name, watch_pct, moderate_pct, urgent_pct, moderate_session }), 'Profil & threshold disimpan');
+    const ok = await run(
+      () => updatePet(deviceId, { name, watch_pct, moderate_pct, urgent_pct, moderate_session }),
+      en ? 'Profile & thresholds saved' : 'Profil & threshold disimpan',
+    );
     if (ok) setEdits({});
   };
 
@@ -71,14 +79,14 @@ export default function PetView() {
     <div className="pet-drawer">
       <form className="pet-sec pet-thr" onSubmit={onSubmit}>
         <div className="pet-thr-top">
-          <h3>Threshold nafsu makan</h3>
-          <input className="pet-thr-name" aria-label="Nama pet" required maxLength={40} value={draft.name} onChange={(e) => set('name', e.target.value)} />
+          <h3>{en ? 'Appetite thresholds' : 'Threshold nafsu makan'}</h3>
+          <input className="pet-thr-name" aria-label={en ? 'Pet name' : 'Nama pet'} required maxLength={40} value={draft.name} onChange={(e) => set('name', e.target.value)} />
         </div>
         <div className="pet-thr-grid">
           {[
-            ['watch_pct', 'Ringan', 'var(--st-watch)'],
-            ['moderate_pct', 'Sedang', 'var(--st-moderate)'],
-            ['urgent_pct', 'Parah', 'var(--st-urgent)'],
+            ['watch_pct', sevLabel('watch', lang), 'var(--st-watch)'],
+            ['moderate_pct', sevLabel('moderate', lang), 'var(--st-moderate)'],
+            ['urgent_pct', sevLabel('urgent', lang), 'var(--st-urgent)'],
           ].map(([k, lbl, col]) => (
             <div className="pet-thr-cell" key={k}>
               <span className="pet-thr-k"><i style={{ background: col }} />{lbl}</span>
@@ -98,12 +106,12 @@ export default function PetView() {
         </div>
         {(err || !orderOk) && (
           <div className="tiny" style={{ color: 'var(--st-urgent-ink)' }}>
-            {err || 'Urutan harus: Ringan < Sedang < Parah.'}
+            {err || (en ? 'Order must be: Mild < Moderate < Urgent.' : 'Urutan harus: Ringan < Sedang < Parah.')}
           </div>
         )}
         <div className="pet-thr-foot">
           <div className="pet-thr-sess">
-            <span>Beruntun Sedang</span>
+            <span>{en ? 'Moderate streak' : 'Beruntun Sedang'}</span>
             <div className="pet-thr-sess-ctl">
               <button type="button" onClick={() => set('moderate_session', Math.max(1, draft.moderate_session - 1))}>−</button>
               <span className="num">{draft.moderate_session}</span>
@@ -113,10 +121,10 @@ export default function PetView() {
           {dirty && (
             <div className="pet-thr-actions">
               <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => { setEdits({}); setErr(''); }}>
-                Batal
+                {en ? 'Cancel' : 'Batal'}
               </button>
               <button className="btn btn-primary btn-sm" type="submit" disabled={!orderOk || busy}>
-                <Icon name="check" />{busy ? 'Menyimpan…' : 'Simpan perubahan'}
+                <Icon name="check" />{busy ? (en ? 'Saving…' : 'Menyimpan…') : (en ? 'Save changes' : 'Simpan perubahan')}
               </button>
             </div>
           )}
@@ -125,34 +133,37 @@ export default function PetView() {
 
       <div className="pet-sec pet-prv">
         <div className="pet-prv-head">
-          <h3>Pratinjau threshold</h3>
-          <span className="pet-prv-sub num">{sim.length} sesi terakhir</span>
+          <h3>{en ? 'Threshold preview' : 'Pratinjau threshold'}</h3>
+          <span className="pet-prv-sub num">{en ? `Last ${sim.length} sessions` : `${sim.length} sesi terakhir`}</span>
         </div>
         <div className="pet-prv-dots-wrap">
           <div className="pet-prv-dots">
             {sim.map((f) => (
               <span key={f.id} className={`pet-prv-dot s-${f.status}`}
-                title={`${fmtDate(f.scheduled_at)} ${fmtTime(f.scheduled_at)} · ${SEVERITY_META[f.status].label}`} />
+                title={`${fmtDate(f.scheduled_at, lang)} ${fmtTime(f.scheduled_at)} · ${sevLabel(f.status, lang)}`} />
             ))}
           </div>
-          <div className="pet-prv-axis"><span>Terlama</span><span>Terbaru</span></div>
+          <div className="pet-prv-axis">
+            <span>{en ? 'Oldest' : 'Terlama'}</span>
+            <span>{en ? 'Latest' : 'Terbaru'}</span>
+          </div>
         </div>
         <div className="pet-prv-legend num">
           {[
-            ['normal', 'Normal', 'var(--st-normal)'],
-            ['watch', 'Ringan', 'var(--st-watch)'],
-            ['moderate', 'Sedang', 'var(--st-moderate)'],
-            ['urgent', 'Parah', 'var(--st-urgent)'],
-          ].map(([s, lbl, col]) => (
+            ['normal', 'var(--st-normal)'],
+            ['watch', 'var(--st-watch)'],
+            ['moderate', 'var(--st-moderate)'],
+            ['urgent', 'var(--st-urgent)'],
+          ].map(([s, col]) => (
             <span className="pet-prv-leg-item" key={s}>
-              <i style={{ background: col }} />{lbl} <b>{counts[s]}</b>
+              <i style={{ background: col }} />{sevLabel(s, lang)} <b>{counts[s]}</b>
             </span>
           ))}
         </div>
       </div>
 
       <button className="pet-del-row" type="button" onClick={() => setConfirmRemove(true)}>
-        <Icon name="trash" />Hapus profil {draft.name || pet.name}
+        <Icon name="trash" />{en ? `Delete ${draft.name || pet.name}'s profile` : `Hapus profil ${draft.name || pet.name}`}
       </button>
     </div>
   ) : null;
@@ -160,11 +171,11 @@ export default function PetView() {
   return (
     <>
       <header className="topbar topbar-display pet-topbar">
-        <h1>{TITLE}</h1>
+        <h1>{title}</h1>
         <div className="spacer" />
         <button className="btn btn-primary btn-pill-cta" type="button" onClick={() => setAddPetOpen(true)}>
           <Icon name="plus" />
-          Tambah profil baru
+          {en ? 'Add new profile' : 'Tambah profil baru'}
         </button>
       </header>
       {hasPet ? (
@@ -191,11 +202,11 @@ export default function PetView() {
           {!open && (
             <div className="pet-preview-band" onClick={() => setOpen(true)}>
               <div className="pet-preview-col">
-                <span className="pet-preview-k">Threshold nafsu makan</span>
+                <span className="pet-preview-k">{en ? 'Appetite thresholds' : 'Threshold nafsu makan'}</span>
                 <div className="pet-preview-v num">
-                  <span style={{ color: 'var(--st-watch-ink)' }}>Ringan {draft.watch_pct}%</span>
-                  <span style={{ color: 'var(--st-moderate-ink)' }}>Sedang {draft.moderate_pct}%</span>
-                  <span style={{ color: 'var(--st-urgent-ink)' }}>Parah {draft.urgent_pct}%</span>
+                  <span style={{ color: 'var(--st-watch-ink)' }}>{sevLabel('watch', lang)} {draft.watch_pct}%</span>
+                  <span style={{ color: 'var(--st-moderate-ink)' }}>{sevLabel('moderate', lang)} {draft.moderate_pct}%</span>
+                  <span style={{ color: 'var(--st-urgent-ink)' }}>{sevLabel('urgent', lang)} {draft.urgent_pct}%</span>
                 </div>
                 <div className="pet-mini-scale">
                   <span style={{ width: `${draft.watch_pct}%`, background: 'var(--st-normal)' }} />
@@ -205,12 +216,12 @@ export default function PetView() {
                 </div>
               </div>
               <div className="pet-preview-col">
-                <span className="pet-preview-k">Pratinjau 21 sesi terakhir</span>
+                <span className="pet-preview-k">{en ? 'Last 21 sessions preview' : 'Pratinjau 21 sesi terakhir'}</span>
                 <div className="pet-preview-v num">
-                  <span style={{ color: 'var(--st-normal-ink)' }}>{counts.normal} Normal</span>
-                  <span style={{ color: 'var(--st-watch-ink)' }}>{counts.watch} Ringan</span>
-                  <span style={{ color: 'var(--st-moderate-ink)' }}>{counts.moderate} Sedang</span>
-                  <span style={{ color: 'var(--st-urgent-ink)' }}>{counts.urgent} Parah</span>
+                  <span style={{ color: 'var(--st-normal-ink)' }}>{counts.normal} {sevLabel('normal', lang)}</span>
+                  <span style={{ color: 'var(--st-watch-ink)' }}>{counts.watch} {sevLabel('watch', lang)}</span>
+                  <span style={{ color: 'var(--st-moderate-ink)' }}>{counts.moderate} {sevLabel('moderate', lang)}</span>
+                  <span style={{ color: 'var(--st-urgent-ink)' }}>{counts.urgent} {sevLabel('urgent', lang)}</span>
                 </div>
               </div>
             </div>
@@ -220,35 +231,35 @@ export default function PetView() {
       ) : (
         <article className="pet-card pet-empty-card">
           <div className="pet-empty-ico"><Icon name="paw" /></div>
-          <div className="pet-empty-title">Belum ada profil pet</div>
-          <p className="pet-empty-sub">Tambahkan profil pet baru untuk mulai memantau nafsu makan dan threshold.</p>
+          <div className="pet-empty-title">{en ? 'No pet profile yet' : 'Belum ada profil pet'}</div>
+          <p className="pet-empty-sub">{en ? 'Add a new pet profile to start monitoring appetite and thresholds.' : 'Tambahkan profil pet baru untuk mulai memantau nafsu makan dan threshold.'}</p>
         </article>
       )}
 
       {photoMenu && pet && (
         <Modal onClose={() => setPhotoMenu(false)}>
           <div className="confirm-dialog">
-            <h3>Foto profil {pet.name}</h3>
+            <h3>{en ? `${pet.name}'s profile photo` : `Foto profil ${pet.name}`}</h3>
             <p className="confirm-dialog-lead">
               {pet.photo_url
-                ? 'Pilih untuk mengganti foto profil dengan gambar baru atau menghapus foto yang sekarang.'
-                : 'Unggah foto profil baru untuk ditampilkan di dashboard.'}
+                ? (en ? 'Choose to replace the current profile photo with a new image or remove it.' : 'Pilih untuk mengganti foto profil dengan gambar baru atau menghapus foto yang sekarang.')
+                : (en ? 'Upload a new profile photo to display on the dashboard.' : 'Unggah foto profil baru untuk ditampilkan di dashboard.')}
             </p>
             <ul className="confirm-dialog-list">
-              <li>Format didukung: JPG, PNG, atau WebP (maks 10 MB).</li>
-              <li>Foto otomatis dipotong persegi agar proporsional.</li>
+              <li>{en ? 'Supported formats: JPG, PNG, or WebP (max 10 MB).' : 'Format didukung: JPG, PNG, atau WebP (maks 10 MB).'}</li>
+              <li>{en ? 'Photos are automatically cropped square for balanced framing.' : 'Foto otomatis dipotong persegi agar proporsional.'}</li>
             </ul>
             <div className="modal-actions">
-              <button className="btn btn-ghost" type="button" onClick={() => setPhotoMenu(false)}>Cancel</button>
+              <button className="btn btn-ghost" type="button" onClick={() => setPhotoMenu(false)}>{en ? 'Cancel' : 'Batal'}</button>
               {pet.photo_url && (
                 <button className="btn btn-danger" type="button" disabled={busy || photoBusy} onClick={async () => {
-                  if (await run(() => removePetPhoto(deviceId), 'Foto pet dihapus')) setPhotoMenu(false);
-                }}><Icon name="trash" />{busy ? 'Menghapus…' : 'Hapus foto'}</button>
+                  if (await run(() => removePetPhoto(deviceId), en ? 'Pet photo removed' : 'Foto pet dihapus')) setPhotoMenu(false);
+                }}><Icon name="trash" />{busy ? (en ? 'Removing…' : 'Menghapus…') : (en ? 'Remove photo' : 'Hapus foto')}</button>
               )}
               <button className={`btn btn-primary ${photoBusy ? 'busy' : ''}`} type="button" disabled={busy || photoBusy} onClick={() => {
                 setPhotoMenu(false);
                 pickPhoto();
-              }}><Icon name="camera" />{pet.photo_url ? 'Ganti foto' : 'Unggah foto'}</button>
+              }}><Icon name="camera" />{pet.photo_url ? (en ? 'Change photo' : 'Ganti foto') : (en ? 'Upload photo' : 'Unggah foto')}</button>
             </div>
           </div>
         </Modal>
@@ -258,34 +269,39 @@ export default function PetView() {
         <AddPetModal
           devices={devices}
           activeDeviceId={deviceId}
+          lang={lang}
           onClose={() => setAddPetOpen(false)}
-          onAdded={() => { setAddPetOpen(false); refresh(); toast('Profil pet baru ditambahkan'); }}
+          onAdded={() => { setAddPetOpen(false); refresh(); toast(en ? 'New pet profile added' : 'Profil pet baru ditambahkan'); }}
         />
       )}
 
       {confirmRemove && pet && (
         <Modal onClose={() => setConfirmRemove(false)}>
           <div className="confirm-dialog">
-            <h3>Hapus profil {pet.name}?</h3>
+            <h3>{en ? `Delete ${pet.name}'s profile?` : `Hapus profil ${pet.name}?`}</h3>
             <p className="confirm-dialog-lead">
-              Profil pet ini akan dihapus dari perangkat <b>{deviceName || 'terhubung'}</b>.
+              {en ? (
+                <>This pet profile will be removed from device <b>{deviceName || 'connected'}</b>.</>
+              ) : (
+                <>Profil pet ini akan dihapus dari perangkat <b>{deviceName || 'terhubung'}</b>.</>
+              )}
             </p>
             <ul className="confirm-dialog-list">
-              <li>Foto profil, threshold, dan riwayat makan akan dihapus permanen.</li>
-              <li>Perangkat tetap terhubung ke akun dan bisa dipakai untuk profil pet baru.</li>
-              <li>Tindakan ini tidak dapat dibatalkan.</li>
+              <li>{en ? 'Profile photo, thresholds, and feeding history will be permanently deleted.' : 'Foto profil, threshold, dan riwayat makan akan dihapus permanen.'}</li>
+              <li>{en ? 'The device remains linked to your account and can be reused for a new pet profile.' : 'Perangkat tetap terhubung ke akun dan bisa dipakai untuk profil pet baru.'}</li>
+              <li>{en ? 'This action cannot be undone.' : 'Tindakan ini tidak dapat dibatalkan.'}</li>
             </ul>
             <div className="modal-actions">
-              <button className="btn btn-ghost" type="button" onClick={() => setConfirmRemove(false)}>Cancel</button>
+              <button className="btn btn-ghost" type="button" onClick={() => setConfirmRemove(false)}>{en ? 'Cancel' : 'Batal'}</button>
               <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
                 const warnings = [];
                 const ok = await run(async () => {
                   const res = await deletePet(deviceId);
                   if (res && res.warnings && res.warnings.length) warnings.push(...res.warnings);
-                }, 'Profil pet dihapus');
+                }, en ? 'Pet profile deleted' : 'Profil pet dihapus');
                 if (ok && warnings.length) toast(warnings.join(' '), 'alert');
                 if (ok) { setConfirmRemove(false); setOpen(false); refresh(); }
-              }}><Icon name="trash" />{busy ? 'Menghapus…' : 'Ya, hapus profil'}</button>
+              }}><Icon name="trash" />{busy ? (en ? 'Deleting…' : 'Menghapus…') : (en ? 'Yes, delete profile' : 'Ya, hapus profil')}</button>
             </div>
           </div>
         </Modal>
@@ -294,18 +310,8 @@ export default function PetView() {
   );
 }
 
-function ThrRow({ name, label, sev, value, onChange }) {
-  return (
-    <div className="thr">
-      <label htmlFor={`r-${name}`}><SevBadge status={sev} /></label>
-      <input type="range" id={`r-${name}`} min={1} max={100} step={1} value={value}
-        onChange={(e) => onChange(name, +e.target.value)} aria-label={`Threshold ${label}`} />
-      <div className="thr-val num">{value}%</div>
-    </div>
-  );
-}
-
-function AddPetModal({ devices = [], activeDeviceId, onClose, onAdded }) {
+function AddPetModal({ devices = [], activeDeviceId, lang = 'id', onClose, onAdded }) {
+  const en = lang === 'en';
   const [name, setName] = useState('');
   const [selectedDev, setSelectedDev] = useState('');
   const [available, setAvailable] = useState([]);
@@ -340,15 +346,15 @@ function AddPetModal({ devices = [], activeDeviceId, onClose, onAdded }) {
   const onSubmit = async (e) => {
     e.preventDefault();
     const petName = name.trim();
-    if (!petName) return setErr('Nama pet wajib diisi.');
-    if (!selectedDev) return setErr('Tidak ada perangkat kosong yang tersedia.');
+    if (!petName) return setErr(en ? 'Pet name is required.' : 'Nama pet wajib diisi.');
+    if (!selectedDev) return setErr(en ? 'No unassigned devices available.' : 'Tidak ada perangkat kosong yang tersedia.');
     setBusy(true);
     setErr('');
     try {
       await updatePet(Number(selectedDev), { name: petName });
       onAdded();
     } catch (ex) {
-      setErr(ex.message || 'Gagal menambahkan profil baru.');
+      setErr(ex.message || (en ? 'Failed to add new profile.' : 'Gagal menambahkan profil baru.'));
     } finally {
       setBusy(false);
     }
@@ -357,23 +363,23 @@ function AddPetModal({ devices = [], activeDeviceId, onClose, onAdded }) {
   return (
     <Modal onClose={onClose}>
       <div className="confirm-dialog add-pet-dialog">
-        <h3>Tambah profil baru</h3>
+        <h3>{en ? 'Add new profile' : 'Tambah profil baru'}</h3>
         <p className="confirm-dialog-lead">
-          Pilih perangkat terdaftar yang belum digunakan oleh profil pet lain.
+          {en ? 'Select a paired device that is not yet assigned to another pet profile.' : 'Pilih perangkat terdaftar yang belum digunakan oleh profil pet lain.'}
         </p>
         <form className="form" onSubmit={onSubmit} noValidate>
           <div className="field">
-            <label htmlFor="newPetName">Nama pet</label>
-            <input className="input" id="newPetName" maxLength={40} placeholder="mis. Kopi" required
+            <label htmlFor="newPetName">{en ? 'Pet name' : 'Nama pet'}</label>
+            <input className="input" id="newPetName" maxLength={40} placeholder={en ? 'e.g. Kopi' : 'mis. Kopi'} required
               value={name} onChange={(e) => { setName(e.target.value); setErr(''); }} />
           </div>
           <div className="field">
-            <label htmlFor="newPetDev">Perangkat</label>
+            <label htmlFor="newPetDev">{en ? 'Device' : 'Perangkat'}</label>
             <select className="input pet-select" id="newPetDev" value={selectedDev}
               disabled={loadingDevs || available.length === 0}
               onChange={(e) => { setSelectedDev(e.target.value); setErr(''); }}>
               {available.length === 0 ? (
-                <option value="">{loadingDevs ? 'Memuat perangkat…' : 'Tidak ada perangkat tersedia'}</option>
+                <option value="">{loadingDevs ? (en ? 'Loading devices…' : 'Memuat perangkat…') : (en ? 'No available devices' : 'Tidak ada perangkat tersedia')}</option>
               ) : (
                 available.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)
               )}
@@ -381,9 +387,9 @@ function AddPetModal({ devices = [], activeDeviceId, onClose, onAdded }) {
           </div>
           {err && <div className="tiny" style={{ color: 'var(--st-urgent-ink)' }}>{err}</div>}
           <div className="modal-actions">
-            <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>{en ? 'Cancel' : 'Batal'}</button>
             <button type="submit" className="btn btn-primary" disabled={busy || !name.trim() || !selectedDev}>
-              <Icon name="plus" />{busy ? 'Menambahkan…' : 'Tambah profil'}
+              <Icon name="plus" />{busy ? (en ? 'Adding…' : 'Menambahkan…') : (en ? 'Add profile' : 'Tambah profil')}
             </button>
           </div>
         </form>

@@ -44,7 +44,6 @@ export async function signUp(email, password) {
   return !!data.session;
 }
 export const signOut = () => sb().auth.signOut();
-export const claimDevice = (pairing_code) => call('POST', '/api/device/claim', { pairing_code });
 
 // ------------------------------------------------------------------ baca
 export const getSession = () => call('GET', '/api/user');

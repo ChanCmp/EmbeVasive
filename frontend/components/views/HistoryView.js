@@ -1,18 +1,17 @@
 'use client';
 import { useState } from 'react';
 import Icon from '@/frontend/components/Icon';
-import BarChart from '@/frontend/components/BarChart';
 import { useData } from '@/frontend/components/hooks';
-import { ChartLegend, Loading, LoadError, SevBadge, Topbar } from '@/frontend/components/ui';
+import { Loading, LoadError } from '@/frontend/components/ui';
 import { useApp } from '@/frontend/components/AppShell';
 import { getBaseline, getFeedings, getPet } from '@/frontend/data/api';
-import { SEVERITY_META } from '@/shared/domain/severity';
 import { fmtDate, fmtNum, fmtTime } from '@/frontend/utils/format';
-
-const TITLE = 'Riwayat Makan';
+import { sevLabel } from '@/frontend/utils/i18n';
 
 export default function HistoryView() {
-  const { deviceId, setDeviceId, devices } = useApp();
+  const { deviceId, setDeviceId, devices, lang = 'id' } = useApp();
+  const en = lang === 'en';
+  const title = en ? 'Feeding History' : 'Riwayat Makan';
   const [days, setDays] = useState(7);
   const [statusFilter, setStatusFilter] = useState('all');
   const state = useData(async () => {
@@ -33,8 +32,8 @@ export default function HistoryView() {
     return { feedings, baseline, pets: petList.filter(Boolean) };
   }, [deviceId, days, devices.length]);
 
-  if (state.error && !state.data) return <LoadError title={TITLE} message={state.error} />;
-  if (!state.data) return <Loading title={TITLE} />;
+  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (!state.data) return <Loading title={title} />;
   const { feedings: allFeedings, baseline, pets } = state.data;
   const feedings = allFeedings.slice(0, days);
 
@@ -50,25 +49,27 @@ export default function HistoryView() {
   return (
     <>
       <header className="topbar topbar-display hist-topbar">
-        <h1>Riwayat makan</h1>
+        <h1>{en ? 'Feeding history' : 'Riwayat makan'}</h1>
       </header>
 
       <div className="filters hist-filters">
-        <div className="seg" role="group" aria-label="Jumlah sesi">
+        <div className="seg" role="group" aria-label={en ? 'Session count' : 'Jumlah sesi'}>
           {[7, 14, 21].map((n) => (
-            <button key={n} type="button" className={days === n ? 'on' : ''} onClick={() => setDays(n)}>{n} sesi</button>
+            <button key={n} type="button" className={days === n ? 'on' : ''} onClick={() => setDays(n)}>
+              {n} {en ? 'sessions' : 'sesi'}
+            </button>
           ))}
         </div>
-        <select className="input pet-select hist-pill-stat" aria-label="Filter status" value={statusFilter}
+        <select className="input pet-select hist-pill-stat" aria-label={en ? 'Filter status' : 'Filter status'} value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="all">Semua status</option>
+          <option value="all">{en ? 'All statuses' : 'Semua status'}</option>
           {['normal', 'watch', 'moderate', 'urgent', 'pending'].map((s) => (
-            <option key={s} value={s}>{SEVERITY_META[s].label}</option>
+            <option key={s} value={s}>{sevLabel(s, lang)}</option>
           ))}
         </select>
         <div className="hist-pill-wrap">
           <Icon name="paw" />
-          <select className="input pet-select hist-pill-pet" aria-label="Filter pet" value={deviceId ?? ''}
+          <select className="input pet-select hist-pill-pet" aria-label={en ? 'Filter pet' : 'Filter pet'} value={deviceId ?? ''}
             onChange={(e) => setDeviceId(Number(e.target.value))}>
             {pets.map((p) => <option key={p.deviceId} value={p.deviceId}>{p.name}</option>)}
           </select>
@@ -77,19 +78,19 @@ export default function HistoryView() {
 
       <section className="hist-kpi">
         <div className="hist-kpi-cell">
-          <span className="hist-kpi-k">Total sesi</span>
+          <span className="hist-kpi-k">{en ? 'Total sessions' : 'Total sesi'}</span>
           <div className="hist-kpi-v num">{feedings.length}</div>
-          <span className="hist-kpi-f num">Rata-rata {fmtNum(avgDispensed, 1)} g/sesi</span>
+          <span className="hist-kpi-f num">{en ? `Avg ${fmtNum(avgDispensed, 1, lang)} g/session` : `Rata-rata ${fmtNum(avgDispensed, 1, lang)} g/sesi`}</span>
         </div>
         <div className="hist-kpi-cell">
-          <span className="hist-kpi-k">Rata-rata dimakan</span>
-          <div className="hist-kpi-v num">{fmtNum(avg)}<small>%</small></div>
-          <span className="hist-kpi-f num">Total {fmtNum(totalEaten / 1000, 2)} kg dimakan</span>
+          <span className="hist-kpi-k">{en ? 'Average eaten' : 'Rata-rata dimakan'}</span>
+          <div className="hist-kpi-v num">{fmtNum(avg, 0, lang)}<small>%</small></div>
+          <span className="hist-kpi-f num">{en ? `Total ${fmtNum(totalEaten / 1000, 2, lang)} kg eaten` : `Total ${fmtNum(totalEaten / 1000, 2, lang)} kg dimakan`}</span>
         </div>
         <div className="hist-kpi-cell">
-          <span className="hist-kpi-k">Sesi tidak normal</span>
+          <span className="hist-kpi-k">{en ? 'Abnormal sessions' : 'Sesi tidak normal'}</span>
           <div className={`hist-kpi-v num ${abnormal > 0 ? 'warn' : ''}`}>{abnormal}</div>
-          <span className="hist-kpi-f">Ringan, sedang, atau parah</span>
+          <span className="hist-kpi-f">{en ? 'Mild, moderate, or urgent' : 'Ringan, sedang, atau parah'}</span>
         </div>
       </section>
 
@@ -99,23 +100,25 @@ export default function HistoryView() {
 
       <section className="card sess-card">
         <div className="sess-head">
-          <h2>Detail sesi</h2>
-          <span className="num">{recentRows.length} sesi terakhir</span>
+          <h2>{en ? 'Session details' : 'Detail sesi'}</h2>
+          <span className="num">{en ? `Last ${recentRows.length} sessions` : `${recentRows.length} sesi terakhir`}</span>
         </div>
         {recentRows.length ? recentRows.map((f) => (
           <div className="sess-row" key={f.id}>
-            <span className={`sess-dot s-${f.status}`} title={SEVERITY_META[f.status]?.label} aria-label={SEVERITY_META[f.status]?.label} />
+            <span className={`sess-dot s-${f.status}`} title={sevLabel(f.status, lang)} aria-label={sevLabel(f.status, lang)} />
             <div className="sess-mid">
               <span className="sess-t num">{fmtTime(f.scheduled_at)}</span>
-              <span className="sess-d">{fmtDate(f.scheduled_at)}</span>
-              <span className="sess-g num">{fmtNum(f.dispensed_g, 1)} g · sisa {f.leftover_g == null ? '—' : `${fmtNum(f.leftover_g, 1)} g`}</span>
+              <span className="sess-d">{fmtDate(f.scheduled_at, lang)}</span>
+              <span className="sess-g num">
+                {fmtNum(f.dispensed_g, 1, lang)} g · {en ? 'leftover' : 'sisa'} {f.leftover_g == null ? '—' : `${fmtNum(f.leftover_g, 1, lang)} g`}
+              </span>
             </div>
             <div className="sess-right num">
-              <span className="sess-pct">{f.consumed_pct == null ? '—' : `${fmtNum(f.consumed_pct)}%`}</span>
-              <span className="sess-delta">{f.drop_pct == null ? '—' : f.drop_pct < 1 ? '±0%' : `−${fmtNum(f.drop_pct)}%`}</span>
+              <span className="sess-pct">{f.consumed_pct == null ? '—' : `${fmtNum(f.consumed_pct, 0, lang)}%`}</span>
+              <span className="sess-delta">{f.drop_pct == null ? '—' : f.drop_pct < 1 ? '±0%' : `−${fmtNum(f.drop_pct, 0, lang)}%`}</span>
             </div>
           </div>
-        )) : <div className="empty">Tidak ada data untuk filter ini.</div>}
+        )) : <div className="empty">{en ? 'No data matches this filter.' : 'Tidak ada data untuk filter ini.'}</div>}
       </section>
     </>
   );
@@ -130,12 +133,14 @@ const SEV_COLOR = {
 };
 
 function StockTrendChart({ rows, baseline, mode = 'smooth' }) {
+  const { lang = 'id' } = useApp();
+  const en = lang === 'en';
   const [hover, setHover] = useState(null);
   if (!rows || !rows.length) {
     return (
       <div>
-        <div className="card-head" style={{ marginBottom: 8 }}><h2>Tren nafsu makan</h2></div>
-        <div className="empty">Belum ada data sesi.</div>
+        <div className="card-head" style={{ marginBottom: 8 }}><h2>{en ? 'Appetite trend' : 'Tren nafsu makan'}</h2></div>
+        <div className="empty">{en ? 'No session data yet.' : 'Belum ada data sesi.'}</div>
       </div>
     );
   }
@@ -182,27 +187,27 @@ function StockTrendChart({ rows, baseline, mode = 'smooth' }) {
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Tren nafsu makan</h2>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>{en ? 'Appetite trend' : 'Tren nafsu makan'}</h2>
           {baseline != null && (
-            <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Baseline {fmtNum(baseline)}%</span>
+            <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Baseline {fmtNum(baseline, 0, lang)}%</span>
           )}
         </div>
         <div className="num" style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
           <span style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink)', letterSpacing: '-0.02em' }}>
-            {fmtNum(active.pct)}%
+            {fmtNum(active.pct, 0, lang)}%
           </span>
           <span style={{ fontSize: 12, fontWeight: 700, color: SEV_COLOR[active.row.status] || 'var(--ink-2)' }}>
-            {active.row.drop_pct == null ? '—' : active.row.drop_pct < 1 ? '±0%' : `−${fmtNum(active.row.drop_pct)}%`}
+            {active.row.drop_pct == null ? '—' : active.row.drop_pct < 1 ? '±0%' : `−${fmtNum(active.row.drop_pct, 0, lang)}%`}
           </span>
           <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-            {fmtDate(active.row.scheduled_at)} {fmtTime(active.row.scheduled_at)}
+            {fmtDate(active.row.scheduled_at, lang)} {fmtTime(active.row.scheduled_at)}
           </span>
         </div>
       </div>
 
       <div className="tr-svg-wrap" onMouseLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%', display: 'block', overflow: 'visible' }}
-          role="img" aria-label="Grafik tren persentase makanan yang dimakan">
+          role="img" aria-label={en ? 'Trend chart of percentage of food eaten' : 'Grafik tren persentase makanan yang dimakan'}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={lastColor} stopOpacity={mode === 'minimal' ? '0.18' : '0.26'} />
@@ -248,7 +253,7 @@ function StockTrendChart({ rows, baseline, mode = 'smooth' }) {
               {(i === 0 || i === pts.length - 1 || i % labelStep === 0) && (
                 <text x={p.x} y={H - 4} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}
                   fontSize="10" fill="var(--ink-3)">
-                  {fmtDate(p.row.scheduled_at).replace(/^[A-Za-z]+,\s*/, '')}
+                  {fmtDate(p.row.scheduled_at, lang).replace(/^[A-Za-z]+,\s*/, '')}
                 </text>
               )}
               <rect

@@ -39,12 +39,13 @@ export const DELETE = handle(async (req) => {
   const pet = await getCurrentPet(id);
   if (!pet) fail('Pet belum terdaftar.', 404);
 
+  const { error } = await getServiceClient().from('pets').delete().eq('id', pet.id);
+  if (error) throw error;
+
   const warnings = [];
   if (pet.photo_url && !(await removePhotoFile(pet.photo_url))) {
     warnings.push('Foto pet gagal dihapus di bucket — hapus manual dari Supabase Storage.');
   }
-  const { error } = await getServiceClient().from('pets').delete().eq('id', pet.id);
-  if (error) throw error;
   return json({ ok: true, warnings });
 });
 

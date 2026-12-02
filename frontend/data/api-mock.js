@@ -203,19 +203,6 @@ export async function regenerateApiKey(device_id) {
   return delay('pf_live_' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''), 400);
 }
 
-export async function claimDevice(pairing_code) {
-  const db = getDB();
-  const dev = db.devices.find((d) => d.pairing_code.toUpperCase() === pairing_code.trim().toUpperCase() && !d.user_id);
-  if (!dev) throw new Error('Kode pairing tidak cocok.');
-  dev.user_id = db.users[0].id;
-  dev.paired_at = new Date().toISOString();
-  dev.pairing_code = ('CLAIM-' + Math.random().toString(36).slice(2, 10).toUpperCase()).slice(0, 10);
-  if (!db.pets.some((p) => p.device_id === dev.id)) {
-    db.pets.push({ id: Date.now(), device_id: dev.id, name: 'Pet', watch_pct: 15, moderate_pct: 30, urgent_pct: 50, moderate_session: 2, photo_url: null });
-  }
-  const api_key = 'pf_live_' + [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  return delay({ device_id: dev.id, device_name: dev.name, pairing_code: dev.pairing_code, api_key });
-}
 
 export async function markNotificationRead(id) { addReadIds([id]); return delay(true, 20); };
 export async function markAllRead(ids) { addReadIds(ids); return delay(true, 20); };

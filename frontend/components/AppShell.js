@@ -1,5 +1,5 @@
 'use client';
-/* Kerangka aplikasi: sidebar, navigasi bawah (HP), tema, toast,
+/* Kerangka aplikasi: sidebar, navigasi bawah (HP), tema, bahasa, toast,
    badge notifikasi, data realtime, dan pemilih foto pet.
    Semua halaman dashboard mengakses ini lewat useApp(). */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -16,17 +16,22 @@ const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
 
 const NAV = [
-  { href: '/', label: 'Menu Utama', short: 'Utama', icon: 'home' },
-  { href: '/riwayat', label: 'Riwayat Makan', short: 'Riwayat', icon: 'chart' },
-  { href: '/jadwal', label: 'Jadwal', short: 'Jadwal', icon: 'calendar' },
-  { href: '/notifikasi', label: 'Notifikasi', short: 'Notif', icon: 'bell' },
-  { href: '/pet', label: 'Profil Pet', short: 'Pet', icon: 'paw' },
-  { href: '/perangkat', label: 'Perangkat', short: 'Alat', icon: 'cpu' },
+  { href: '/', label: { id: 'Menu Utama', en: 'Dashboard' }, short: { id: 'Utama', en: 'Home' }, icon: 'home' },
+  { href: '/riwayat', label: { id: 'Riwayat Makan', en: 'Feeding History' }, short: { id: 'Riwayat', en: 'History' }, icon: 'chart' },
+  { href: '/jadwal', label: { id: 'Jadwal', en: 'Schedule' }, short: { id: 'Jadwal', en: 'Schedule' }, icon: 'calendar' },
+  { href: '/notifikasi', label: { id: 'Notifikasi', en: 'Notifications' }, short: { id: 'Notif', en: 'Alerts' }, icon: 'bell' },
+  { href: '/pet', label: { id: 'Profil Pet', en: 'Pet Profile' }, short: { id: 'Pet', en: 'Pet' }, icon: 'paw' },
+  { href: '/perangkat', label: { id: 'Perangkat', en: 'Devices' }, short: { id: 'Alat', en: 'Device' }, icon: 'cpu' },
 ];
 
 const THEMES = ['auto', 'light', 'dark'];
-const THEME_LABEL = { auto: ['monitor', 'Tema: otomatis'], light: ['sun', 'Tema: terang'], dark: ['moon', 'Tema: gelap'] };
+const THEME_LABEL = {
+  auto: ['monitor', { id: 'Tema: otomatis', en: 'Theme: auto' }],
+  light: ['sun', { id: 'Tema: terang', en: 'Theme: light' }],
+  dark: ['moon', { id: 'Tema: gelap', en: 'Theme: dark' }],
+};
 const THEME_KEY = 'petfeeder.theme';
+const LANG_KEY = 'petfeeder.lang';
 const DEVICE_KEY = 'petfeeder.activeDevice';
 
 export default function AppShell({ children }) {
@@ -39,6 +44,7 @@ export default function AppShell({ children }) {
   const [toasts, setToasts] = useState([]);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [theme, setTheme] = useState('auto');
+  const [lang, setLang] = useState('id');
   const [deviceId, setDeviceId] = useState(null);
 
   const toast = useCallback((msg, icon = 'check') => {
@@ -101,7 +107,15 @@ export default function AppShell({ children }) {
   // tema: nilai awal sudah dipasang skrip di <head> (app/layout.js) supaya tidak berkedip
   useEffect(() => {
     try { setTheme(localStorage.getItem(THEME_KEY) || 'auto'); } catch { /* storage diblokir */ }
+    try {
+      const savedLang = localStorage.getItem(LANG_KEY);
+      if (savedLang === 'en' || savedLang === 'id') {
+        setLang(savedLang);
+        document.documentElement.lang = savedLang;
+      }
+    } catch { /* storage diblokir */ }
   }, []);
+
   const cycleTheme = () => {
     const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
     setTheme(next);
@@ -115,6 +129,15 @@ export default function AppShell({ children }) {
     try { localStorage.setItem(THEME_KEY, next); } catch { /* storage diblokir */ }
   };
 
+  const toggleLang = useCallback(() => {
+    setLang((prev) => {
+      const next = prev === 'id' ? 'en' : 'id';
+      document.documentElement.lang = next;
+      try { localStorage.setItem(LANG_KEY, next); } catch { /* storage diblokir */ }
+      return next;
+    });
+  }, []);
+
   const pickPhoto = useCallback(() => {
     if (!deviceId) return;
     const input = document.createElement('input');
@@ -126,7 +149,7 @@ export default function AppShell({ children }) {
       setPhotoBusy(true);
       try {
         const res = await uploadPetPhoto(deviceId, await resizeImage(file));
-        toast('Foto pet diperbarui');
+        toast(lang === 'en' ? 'Pet photo updated' : 'Foto pet diperbarui');
         if (res && res.warnings && res.warnings.length) toast(res.warnings[0], 'alert');
         refresh();
       } catch (err) {
@@ -136,27 +159,30 @@ export default function AppShell({ children }) {
       }
     });
     input.click();
-  }, [toast, refresh, deviceId]);
+  }, [toast, refresh, deviceId, lang]);
 
   const isActive = (href) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
   const navItem = (r, mobile) => (
     <Link key={r.href} href={r.href} className={isActive(r.href) ? 'active' : ''} aria-current={isActive(r.href) ? 'page' : undefined}>
       <Icon name={r.icon} />
-      <span>{mobile ? r.short : r.label}</span>
+      <span>{mobile ? r.short[lang] : r.label[lang]}</span>
       {r.href === '/notifikasi' && unread > 0 && <span className="badge">{unread}</span>}
     </Link>
   );
 
-  const [themeIcon, themeLabel] = THEME_LABEL[theme];
+  const [themeIcon, themeLabelMap] = THEME_LABEL[theme];
+  const themeLabel = themeLabelMap[lang];
+  const langCode = lang === 'en' ? 'EN' : 'ID';
+  const langLabel = lang === 'en' ? 'Language: English (switch to ID)' : 'Bahasa: Indonesia (ganti ke EN)';
   const devices = user && user.devices ? user.devices : [];
   const mainContent = user === undefined ? null
     : user === null ? (
       <div className="card" role="alert" style={{ maxWidth: 480 }}>
         <div className="empty">
           <Icon name="alert" />
-          <p><b>Sesi gagal dimuat.</b></p>
-          <p className="muted small">Kemungkinan koneksi putus atau sesi habis. Coba lagi.</p>
-          <button type="button" className="btn" onClick={() => window.location.reload()}>Coba lagi</button>
+          <p><b>{lang === 'en' ? 'Failed to load session.' : 'Sesi gagal dimuat.'}</b></p>
+          <p className="muted small">{lang === 'en' ? 'Connection may have dropped or session expired. Try again.' : 'Kemungkinan koneksi putus atau sesi habis. Coba lagi.'}</p>
+          <button type="button" className="btn" onClick={() => window.location.reload()}>{lang === 'en' ? 'Retry' : 'Coba lagi'}</button>
         </div>
       </div>
     )
@@ -165,39 +191,44 @@ export default function AppShell({ children }) {
     : children;
 
   return (
-    <AppCtx.Provider value={{ toast, refresh, version, live, deviceId, setDeviceId: changeDevice, devices, pickPhoto, photoBusy }}>
+    <AppCtx.Provider value={{ toast, refresh, version, live, deviceId, setDeviceId: changeDevice, devices, pickPhoto, photoBusy, lang, setLang, toggleLang }}>
       <div className="app">
-        <aside className="sidebar sidebar-oled" aria-label="Navigasi utama">
+        <aside className="sidebar sidebar-oled" aria-label={lang === 'en' ? 'Main navigation' : 'Navigasi utama'}>
           <div className="brand">
             <div className="brand-logo"><Icon name="paw" /></div>
             <div className="brand-name">PawFeeder</div>
           </div>
           {devices.length > 1 && (
             <label className="device-switch">
-              <span className="tiny">Perangkat</span>
-              <select className="input" aria-label="Pilih perangkat" value={deviceId ?? ''} onChange={(e) => changeDevice(Number(e.target.value))}>
+              <span className="tiny">{lang === 'en' ? 'Device' : 'Perangkat'}</span>
+              <select className="input" aria-label={lang === 'en' ? 'Select device' : 'Pilih perangkat'} value={deviceId ?? ''} onChange={(e) => changeDevice(Number(e.target.value))}>
                 {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             </label>
           )}
           <nav className="nav">{NAV.map((r) => navItem(r, false))}</nav>
           <div className="sidebar-foot">
-            <UserMenuDropup user={user} logout={logout} toast={toast} prefix="um" />
+            <UserMenuDropup user={user} logout={logout} toast={toast} lang={lang} prefix="um" />
           </div>
         </aside>
 
         {pathname === '/' && (
-          <button type="button" className="theme-fab" onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
-            <Icon name={themeIcon} />
-          </button>
+          <>
+            <button type="button" className="theme-fab" onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
+              <Icon name={themeIcon} />
+            </button>
+            <button type="button" className="lang-fab" data-lang={lang} onClick={toggleLang} aria-label={langLabel} title={langLabel}>
+              <span>{langCode}</span>
+            </button>
+          </>
         )}
 
         <main className="main main-oled" tabIndex={-1}>{mainContent}</main>
       </div>
 
-      <nav className="mobile-nav" aria-label="Navigasi">
+      <nav className="mobile-nav" aria-label={lang === 'en' ? 'Navigation' : 'Navigasi'}>
         {devices.length > 1 && (
-          <select className="input device-switch-mobile" aria-label="Pilih perangkat" value={deviceId ?? ''} onChange={(e) => changeDevice(Number(e.target.value))}>
+          <select className="input device-switch-mobile" aria-label={lang === 'en' ? 'Select device' : 'Pilih perangkat'} value={deviceId ?? ''} onChange={(e) => changeDevice(Number(e.target.value))}>
             {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         )}
@@ -209,14 +240,14 @@ export default function AppShell({ children }) {
           <div className="toast" key={t.id}><Icon name={t.icon} /><span>{t.msg}</span></div>
         ))}
       </div>
-      <ChangePasswordModalHost toast={toast} userEmail={user?.email} />
+      <ChangePasswordModalHost toast={toast} userEmail={user?.email} lang={lang} />
     </AppCtx.Provider>
   );
 }
 
 const USER_AVATAR_KEY = 'petfeeder.userAvatar';
 
-function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false }) {
+function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', showChev = false }) {
   const [open, setOpen] = useState(false);
   const [avatar, setAvatar] = useState(null);
   const wrapRef = useRef(null);
@@ -255,16 +286,16 @@ function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false 
           : await new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+            reader.onerror = () => reject(new Error(lang === 'en' ? 'Failed to read image file' : 'Gagal membaca file gambar'));
             reader.readAsDataURL(resized);
           });
-        if (!dataUrl.startsWith('data:image/')) throw new Error('Format gambar tidak didukung');
+        if (!dataUrl.startsWith('data:image/')) throw new Error(lang === 'en' ? 'Unsupported image format' : 'Format gambar tidak didukung');
         setAvatar(dataUrl);
         try { localStorage.setItem(USER_AVATAR_KEY, dataUrl); } catch { /* ignore */ }
-        toast('Foto profil diperbarui');
+        toast(lang === 'en' ? 'Profile photo updated' : 'Foto profil diperbarui');
         setOpen(false);
       } catch (err) {
-        toast(err.message || 'Gagal memproses foto', 'alert');
+        toast(err.message || (lang === 'en' ? 'Failed to process photo' : 'Gagal memproses foto'), 'alert');
       }
     });
     input.click();
@@ -273,7 +304,7 @@ function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false 
   const removeAvatar = () => {
     setAvatar(null);
     try { localStorage.removeItem(USER_AVATAR_KEY); } catch { /* ignore */ }
-    toast('Foto profil dihapus');
+    toast(lang === 'en' ? 'Profile photo removed' : 'Foto profil dihapus');
     setOpen(false);
   };
 
@@ -288,20 +319,20 @@ function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false 
   return (
     <div className={`${prefix}-wrap`} ref={wrapRef}>
       {open && (
-        <div className={`${prefix}-menu`} role="menu" aria-label="Menu akun">
+        <div className={`${prefix}-menu`} role="menu" aria-label={lang === 'en' ? 'Account menu' : 'Menu akun'}>
           <div className={`${prefix}-head`} aria-disabled="true">{email}</div>
           <button type="button" className={`${prefix}-item`} role="menuitem" onClick={openChangePw}>
-            <Icon name="lock" /><span>Ganti password</span>
+            <Icon name="lock" /><span>{lang === 'en' ? 'Change password' : 'Ganti password'}</span>
           </button>
           <button type="button" className={`${prefix}-item`} role="menuitem" onClick={pickAvatar}>
-            <Icon name="camera" /><span>Ganti foto profil</span>
+            <Icon name="camera" /><span>{lang === 'en' ? 'Change profile photo' : 'Ganti foto profil'}</span>
           </button>
           <button type="button" className={`${prefix}-item`} role="menuitem" disabled={!avatar} onClick={removeAvatar}>
-            <Icon name="trash" /><span>Hapus foto profil</span>
+            <Icon name="trash" /><span>{lang === 'en' ? 'Remove profile photo' : 'Hapus foto profil'}</span>
           </button>
           <div className={`${prefix}-sep`} />
           <button type="button" className={`${prefix}-item danger`} role="menuitem" onClick={(e) => { setOpen(false); logout(e); }}>
-            <Icon name="logout" /><span>Keluar</span>
+            <Icon name="logout" /><span>{lang === 'en' ? 'Sign out' : 'Keluar'}</span>
           </button>
         </div>
       )}
@@ -315,7 +346,7 @@ function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false 
         <div className={`${prefix}-av`}>
           {avatar ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={avatar} alt="Foto profil" />
+            <img src={avatar} alt={lang === 'en' ? 'Profile photo' : 'Foto profil'} />
           ) : initial}
         </div>
         <div className={`${prefix}-email`}>{email}</div>
@@ -324,7 +355,7 @@ function UserMenuDropup({ user, logout, toast, prefix = 'um1', showChev = false 
   );
 }
 
-function ChangePasswordModalHost({ toast, userEmail }) {
+function ChangePasswordModalHost({ toast, userEmail, lang = 'id' }) {
   const [open, setOpen] = useState(false);
   const [cur, setCur] = useState('');
   const [next, setNext] = useState('');
@@ -345,23 +376,23 @@ function ChangePasswordModalHost({ toast, userEmail }) {
 
   const onSubmit = async (e) => {
     e.preventDefault();
-    if (!cur.trim()) return setErr('Masukkan password saat ini.');
-    if (next.length < 6) return setErr('Password baru minimal 6 karakter.');
-    if (next !== confirm) return setErr('Konfirmasi password tidak cocok.');
-    if (next === cur) return setErr('Password baru harus berbeda dari password saat ini.');
+    if (!cur.trim()) return setErr(lang === 'en' ? 'Enter your current password.' : 'Masukkan password saat ini.');
+    if (next.length < 6) return setErr(lang === 'en' ? 'New password must be at least 6 characters.' : 'Password baru minimal 6 karakter.');
+    if (next !== confirm) return setErr(lang === 'en' ? 'Password confirmation does not match.' : 'Konfirmasi password tidak cocok.');
+    if (next === cur) return setErr(lang === 'en' ? 'New password must differ from current password.' : 'Password baru harus berbeda dari password saat ini.');
     setBusy(true);
     setErr('');
     try {
-      if (!userEmail) throw new Error('Akun belum termuat. Coba lagi.');
+      if (!userEmail) throw new Error(lang === 'en' ? 'Account not loaded yet. Please retry.' : 'Akun belum termuat. Coba lagi.');
       const sb = getBrowserClient();
       const { error: signInError } = await sb.auth.signInWithPassword({ email: userEmail, password: cur });
-      if (signInError) throw new Error('Password saat ini salah.');
+      if (signInError) throw new Error(lang === 'en' ? 'Current password is incorrect.' : 'Password saat ini salah.');
       const { error: updateError } = await sb.auth.updateUser({ password: next });
-      if (updateError) throw new Error('Gagal mengganti password: ' + updateError.message);
-      toast('Password berhasil diperbarui');
+      if (updateError) throw new Error((lang === 'en' ? 'Failed to change password: ' : 'Gagal mengganti password: ') + updateError.message);
+      toast(lang === 'en' ? 'Password updated' : 'Password berhasil diperbarui');
       setOpen(false);
     } catch (ex) {
-      setErr(ex.message || 'Gagal mengganti password.');
+      setErr(ex.message || (lang === 'en' ? 'Failed to change password.' : 'Gagal mengganti password.'));
     } finally {
       setBusy(false);
     }
@@ -370,30 +401,30 @@ function ChangePasswordModalHost({ toast, userEmail }) {
   return (
     <Modal onClose={() => !busy && setOpen(false)}>
       <form className="confirm-dialog" onSubmit={onSubmit}>
-        <h3>Ganti password</h3>
-        <p className="confirm-dialog-lead">Perbarui password akun yang digunakan untuk masuk ke PawFeeder.</p>
+        <h3>{lang === 'en' ? 'Change password' : 'Ganti password'}</h3>
+        <p className="confirm-dialog-lead">{lang === 'en' ? 'Update the account password used to sign in to PawFeeder.' : 'Perbarui password akun yang digunakan untuk masuk ke PawFeeder.'}</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 14 }}>
           <label className="field">
-            <span>Password saat ini</span>
+            <span>{lang === 'en' ? 'Current password' : 'Password saat ini'}</span>
             <input className="input" type="password" autoComplete="current-password" value={cur}
               onChange={(e) => { setCur(e.target.value); setErr(''); }} required />
           </label>
           <label className="field">
-            <span>Password baru</span>
+            <span>{lang === 'en' ? 'New password' : 'Password baru'}</span>
             <input className="input" type="password" autoComplete="new-password" minLength={6} value={next}
               onChange={(e) => { setNext(e.target.value); setErr(''); }} required />
           </label>
           <label className="field">
-            <span>Konfirmasi password baru</span>
+            <span>{lang === 'en' ? 'Confirm new password' : 'Konfirmasi password baru'}</span>
             <input className="input" type="password" autoComplete="new-password" minLength={6} value={confirm}
               onChange={(e) => { setConfirm(e.target.value); setErr(''); }} required />
           </label>
           {err && <div className="tiny" style={{ color: 'var(--st-urgent-ink)' }}>{err}</div>}
         </div>
         <div className="modal-actions">
-          <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setOpen(false)}>Batal</button>
+          <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setOpen(false)}>{lang === 'en' ? 'Cancel' : 'Batal'}</button>
           <button className="btn btn-primary" type="submit" disabled={busy}>
-            <Icon name="check" />{busy ? 'Menyimpan…' : 'Simpan password'}
+            <Icon name="check" />{busy ? (lang === 'en' ? 'Saving…' : 'Menyimpan…') : (lang === 'en' ? 'Save password' : 'Simpan password')}
           </button>
         </div>
       </form>

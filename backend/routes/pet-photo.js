@@ -68,6 +68,6 @@ export const DELETE = handle(async (req) => {
   const pet = await petForDevice(user, req);
   const { error } = await getServiceClient().from('pets').update({ photo_url: null }).eq('id', pet.id);
   if (error) throw error;
-  await removeOld(pet.photo_url);
-  return json({ ok: true });
+  const removed = await removeOld(pet.photo_url);
+  return json({ ok: true, warnings: removed ? [] : ['Foto lama gagal dihapus di bucket — hapus manual dari Supabase Storage.'] });
 });

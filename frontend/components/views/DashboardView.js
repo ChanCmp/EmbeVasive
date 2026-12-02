@@ -2,23 +2,23 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/frontend/components/Icon';
-import BarChart from '@/frontend/components/BarChart';
 import { useApp } from '@/frontend/components/AppShell';
 import { useData } from '@/frontend/components/hooks';
-import { ChartLegend, DeviceChip, Loading, LoadError, NotifItem, PetPhoto, SevBadge, Topbar } from '@/frontend/components/ui';
+import { Loading, LoadError, PetPhoto } from '@/frontend/components/ui';
 import { getBaseline, getDevice, getFeedings, getNotifications, getPet, getSchedules } from '@/frontend/data/api';
-import { classifyAll, SEVERITY_META } from '@/shared/domain/severity';
+import { classifyAll } from '@/shared/domain/severity';
 import { fmtDate, fmtDateLong, fmtNum, fmtTime, greeting, nextFeeding, sameDay, timeAgo, untilText } from '@/frontend/utils/format';
+import { sevLabel } from '@/frontend/utils/i18n';
 
 const HEADLINE = {
-  normal: 'Makan dengan baik',
-  watch: 'Nafsu makan sedikit turun',
-  moderate: 'Nafsu makan turun beberapa sesi',
-  urgent: 'Nafsu makan turun drastis',
+  normal: { id: 'Makan dengan baik', en: 'Eating well' },
+  watch: { id: 'Nafsu makan sedikit turun', en: 'Appetite slightly down' },
+  moderate: { id: 'Nafsu makan turun beberapa sesi', en: 'Appetite dropped for several sessions' },
+  urgent: { id: 'Nafsu makan turun drastis', en: 'Appetite dropped sharply' },
 };
 
 export default function DashboardView() {
-  const { live, deviceId, devices, setDeviceId } = useApp();
+  const { live, deviceId, devices, setDeviceId, lang = 'id' } = useApp();
   const [chartN, setChartN] = useState(14);
   const state = useData(async () => {
     const [dev, pet, schedules] = await Promise.all([
@@ -47,11 +47,12 @@ export default function DashboardView() {
     setDeviceId(profiles[0].id);
   }, [profiles.length, deviceId, devices]);
 
+  const pageTitle = lang === 'en' ? 'Dashboard' : 'Menu Utama';
   // judul statis saat memuat: jam server ≠ jam browser
-  if (state.error && !state.data) return <LoadError title="Menu Utama" message={state.error} />;
-  if (!state.data) return <Loading title="Menu Utama" />;
-  const { dev, pet, schedules, feedings, baseline, notifs } = state.data;
-  if (!dev && profiles.length) return <Loading title="Menu Utama" />; // perangkat aktif kosong sementara — switch berlangsung
+  if (state.error && !state.data) return <LoadError title={pageTitle} message={state.error} />;
+  if (!state.data) return <Loading title={pageTitle} />;
+  const { dev, pet, schedules, feedings, baseline } = state.data;
+  if (!dev && profiles.length) return <Loading title={pageTitle} />; // perangkat aktif kosong sementara — switch berlangsung
 
   const done = feedings.filter((f) => f.status !== 'pending');
   const petStatus = done[0] ? done[0].status : 'normal';
@@ -89,8 +90,8 @@ export default function DashboardView() {
   return (
     <div className="db-page">
       <header className="db-head">
-        <h1>{greeting()}</h1>
-        <div className="db-head-date">{fmtDateLong(new Date())}</div>
+        <h1>{greeting(new Date(), lang)}</h1>
+        <div className="db-head-date">{fmtDateLong(new Date(), lang)}</div>
       </header>
 
       <FullFlipCard
@@ -106,39 +107,6 @@ export default function DashboardView() {
   );
 }
 
-function SessionCard({ s }) {
-  const head = (badge) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-      <span className="session-time">{s.time}</span>{badge}
-    </div>
-  );
-  if (!s.f) {
-    return (
-      <div className="session upcoming">
-        <span className="session-time">{s.time}</span>
-        <div className="small muted">Akan datang</div>
-      </div>
-    );
-  }
-  if (s.f.status === 'pending') {
-    return (
-      <div className="session">
-        {head(<SevBadge status="pending" />)}
-        <div className="small muted">{fmtNum(s.f.dispensed_g, 1)} g jatuh ke bowl · sisa dibaca 30 menit setelahnya</div>
-      </div>
-    );
-  }
-  return (
-    <div className="session">
-      {head(<SevBadge status={s.f.status} />)}
-      <div className="session-bar"><span style={{ width: `${s.f.consumed_pct}%` }} /></div>
-      <div className="small muted num">
-        Dimakan {fmtNum(s.f.dispensed_g - s.f.leftover_g, 1)} / {fmtNum(s.f.dispensed_g, 1)} g ({fmtNum(s.f.consumed_pct)}%)
-      </div>
-    </div>
-  );
-}
-
 const DASH_SEV_COLOR = {
   normal: 'var(--st-normal)',
   watch: 'var(--st-watch)',
@@ -148,11 +116,15 @@ const DASH_SEV_COLOR = {
 };
 
 function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isBlank = false }) {
+  const { lang = 'id' } = useApp();
+  const en = lang === 'en';
   const [hover, setHover] = useState(null);
   const seg = (
-    <div className="seg" role="group" aria-label="Jumlah sesi">
+    <div className="seg" role="group" aria-label={en ? 'Session count' : 'Jumlah sesi'}>
       {[7, 14, 21].map((n) => (
-        <button key={n} type="button" className={chartN === n ? 'on' : ''} onClick={() => setChartN(n)}>{n} sesi</button>
+        <button key={n} type="button" className={chartN === n ? 'on' : ''} onClick={() => setChartN(n)}>
+          {n} {en ? 'sessions' : 'sesi'}
+        </button>
       ))}
     </div>
   );
@@ -169,7 +141,7 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-            <h2 style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', color: 'var(--ink)' }}>Tren nafsu makan</h2>
+            <h2 style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', color: 'var(--ink)' }}>{en ? 'Appetite trend' : 'Tren nafsu makan'}</h2>
             <span className="num" style={{ fontSize: 12, color: 'var(--ink-3)' }}>Baseline 0%</span>
           </div>
           {seg}
@@ -180,7 +152,7 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
         </div>
         <div className="dash-tr-svg">
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%', display: 'block', overflow: 'visible' }}
-            role="img" aria-label="Grafik tren kosong">
+            role="img" aria-label={en ? 'Empty appetite trend chart' : 'Grafik tren kosong'}>
             {[0, 50, 100].map((v) => {
               const y = padT + ((100 - v) / 100) * plotH;
               return (
@@ -239,9 +211,9 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: mode === 'smooth' ? 8 : 10, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Tren nafsu makan</h2>
+          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>{en ? 'Appetite trend' : 'Tren nafsu makan'}</h2>
           {baseline != null && (
-            <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Baseline {fmtNum(baseline)}%</span>
+            <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Baseline {fmtNum(baseline, 0, lang)}%</span>
           )}
         </div>
         {seg}
@@ -249,19 +221,19 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
 
       <div className="num" style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
         <span style={{ fontSize: mode === 'smooth' ? 24 : 18, fontWeight: 800, color: 'var(--ink)', letterSpacing: '-0.025em', lineHeight: 1.1 }}>
-          {fmtNum(active.pct)}%
+          {fmtNum(active.pct, 0, lang)}%
         </span>
         <span style={{ fontSize: 12, fontWeight: 700, color: DASH_SEV_COLOR[active.row.status] || 'var(--ink-2)' }}>
-          {active.row.drop_pct == null ? '—' : active.row.drop_pct < 1 ? '±0%' : `−${fmtNum(active.row.drop_pct)}%`}
+          {active.row.drop_pct == null ? '—' : active.row.drop_pct < 1 ? '±0%' : `−${fmtNum(active.row.drop_pct, 0, lang)}%`}
         </span>
         <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-          {fmtDate(active.row.scheduled_at)} {fmtTime(active.row.scheduled_at)}
+          {fmtDate(active.row.scheduled_at, lang)} {fmtTime(active.row.scheduled_at)}
         </span>
       </div>
 
       <div className="dash-tr-svg" onMouseLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%', display: 'block', overflow: 'visible' }}
-          role="img" aria-label="Grafik tren persentase makanan yang dimakan">
+          role="img" aria-label={en ? 'Trend chart of percentage of food eaten' : 'Grafik tren persentase makanan yang dimakan'}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={lastColor} stopOpacity={mode === 'minimal' ? '0.18' : '0.26'} />
@@ -307,7 +279,7 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
               {(i === 0 || i === pts.length - 1 || i % labelStep === 0) && (
                 <text x={p.x} y={H - 4} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}
                   fontSize="10" fill="var(--ink-3)">
-                  {fmtDate(p.row.scheduled_at).replace(/^[A-Za-z]+,\s*/, '')}
+                  {fmtDate(p.row.scheduled_at, lang).replace(/^[A-Za-z]+,\s*/, '')}
                 </text>
               )}
               <rect
@@ -326,8 +298,10 @@ function DashStockChart({ rows, baseline, chartN, setChartN, mode = 'sharp', isB
     </div>
   );
 }
+
 function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev, activeCount, petStatus, next, bowl, bowlAt, todayPct, todayDrop, chartRows, baseline, chartN, setChartN, slots, sim = [], simCounts = { normal: 0, watch: 0, moderate: 0, urgent: 0 } }) {
-  const { deviceId, setDeviceId } = useApp();
+  const { deviceId, setDeviceId, lang = 'id' } = useApp();
+  const en = lang === 'en';
   const [flipping, setFlipping] = useState(false);
 
   const onRotate = () => {
@@ -346,7 +320,7 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
       <article className={`db-mono ${cardClass} is-blank`.trim()}>
         <div className="pb-v2">
           <div className="pb-av-wrap">
-            <div className="hero-pet hero-pet-ro pb-av db-av-blank" aria-label="Belum ada profil pet" />
+            <div className="hero-pet hero-pet-ro pb-av db-av-blank" aria-label={en ? 'No pet profile yet' : 'Belum ada profil pet'} />
           </div>
           <div className="pb-name db-blank-val">—</div>
           <div className="pb-meta" style={{ gap: 8 }}>
@@ -363,22 +337,22 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
 
         <div className="db-kpis">
           <div className="db-kpi">
-            <span className="db-kpi-k">Makan berikutnya</span>
+            <span className="db-kpi-k">{en ? 'Next meal' : 'Makan berikutnya'}</span>
             <div className="db-kpi-v num">00:00</div>
             <span className="db-kpi-s">—</span>
           </div>
           <div className="db-kpi">
-            <span className="db-kpi-k">Isi mangkuk</span>
+            <span className="db-kpi-k">{en ? 'Bowl level' : 'Isi mangkuk'}</span>
             <div className="db-kpi-v num">0<small>g</small></div>
             <span className="db-kpi-s">—</span>
           </div>
           <div className="db-kpi">
-            <span className="db-kpi-k">Nafsu makan hari ini</span>
+            <span className="db-kpi-k">{en ? "Today's appetite" : 'Nafsu makan hari ini'}</span>
             <div className="db-kpi-v num">0<small>%</small></div>
             <span className="db-kpi-s">—</span>
           </div>
           <div className="db-kpi">
-            <span className="db-kpi-k">Stok wadah</span>
+            <span className="db-kpi-k">{en ? 'Hopper stock' : 'Stok wadah'}</span>
             <div className="db-kpi-v num">0<small>%</small></div>
             <span className="db-kpi-s">—</span>
           </div>
@@ -386,20 +360,20 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
 
         <div className="db-tp-sec">
           <div className="db-tp-top">
-            <span className="db-tp-k">Pratinjau threshold · 0 sesi</span>
+            <span className="db-tp-k">{en ? 'Threshold preview · 0 sessions' : 'Pratinjau threshold · 0 sesi'}</span>
             <span className="db-tp-meta num">
               <span>0% / 0% / 0%</span>
-              <Link href="/pet">Atur</Link>
+              <Link href="/pet">{en ? 'Configure' : 'Atur'}</Link>
             </span>
           </div>
           <div className="db-tp-rail" style={{ minHeight: 22 }} />
           <div className="db-tp-foot">
-            <div className="db-tp-thr"><span>Terlama → Terbaru</span></div>
+            <div className="db-tp-thr"><span>{en ? 'Oldest → Latest' : 'Terlama → Terbaru'}</span></div>
             <div className="db-tp-cnt num">
-              <span><i style={{ background: 'var(--st-normal)' }} />Normal <b>0</b></span>
-              <span><i style={{ background: 'var(--st-watch)' }} />Ringan <b>0</b></span>
-              <span><i style={{ background: 'var(--st-moderate)' }} />Sedang <b>0</b></span>
-              <span><i style={{ background: 'var(--st-urgent)' }} />Parah <b>0</b></span>
+              <span><i style={{ background: 'var(--st-normal)' }} />{sevLabel('normal', lang)} <b>0</b></span>
+              <span><i style={{ background: 'var(--st-watch)' }} />{sevLabel('watch', lang)} <b>0</b></span>
+              <span><i style={{ background: 'var(--st-moderate)' }} />{sevLabel('moderate', lang)} <b>0</b></span>
+              <span><i style={{ background: 'var(--st-urgent)' }} />{sevLabel('urgent', lang)} <b>0</b></span>
             </div>
           </div>
         </div>
@@ -410,8 +384,8 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
 
         <div className="db-today-sec">
           <div className="db-today-head">
-            <span>Sesi hari ini</span>
-            <Link href="/jadwal">Atur jadwal</Link>
+            <span>{en ? "Today's sessions" : 'Sesi hari ini'}</span>
+            <Link href="/jadwal">{en ? 'Manage schedule' : 'Atur jadwal'}</Link>
           </div>
           <div className="db-tl-track">
             <div className="db-tl-node up">
@@ -426,14 +400,19 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
 
   const connState = flipping ? 'connecting' : dev.online ? 'online' : (dev.connecting ? 'connecting' : 'offline');
   const connColor = connState === 'online' ? 'var(--st-normal)' : connState === 'connecting' ? 'var(--st-watch)' : 'var(--st-urgent)';
-  const connLabel = connState === 'online' ? 'Terhubung' : connState === 'connecting' ? 'Sedang menghubungkan' : 'Tidak terhubung';
+  const connLabel = connState === 'online'
+    ? (en ? 'Connected' : 'Terhubung')
+    : connState === 'connecting'
+      ? (en ? 'Connecting' : 'Sedang menghubungkan')
+      : (en ? 'Disconnected' : 'Tidak terhubung');
 
   return (
     <article className={`db-mono ${cardClass} ${flipping ? 'is-flipping' : ''}`.trim()}>
       <div className="pb-v2">
         <div className="pb-av-wrap">
           <button type="button" className={`pb-rot-btn ${flipping ? 'spinning' : ''}`} onClick={onRotate}
-            aria-label="Ganti profil pet" title={profiles.length > 1 ? 'Putar ke profil pet berikutnya' : 'Putar profil'}>
+            aria-label={en ? 'Switch pet profile' : 'Ganti profil pet'}
+            title={profiles.length > 1 ? (en ? 'Switch to next pet profile' : 'Putar ke profil pet berikutnya') : (en ? 'Switch profile' : 'Putar profil')}>
             <Icon name="refresh" />
           </button>
           <PetPhoto pet={pet} className="pb-av" readOnly />
@@ -442,46 +421,50 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
         <div className="pb-meta" style={{ gap: 8 }}>
           <span className="db-conn-pill" title={connLabel}>
             <span className="db-conn-dot" style={{ background: connColor, color: connColor }} aria-label={connLabel} />
-            {dev.name} · {activeCount} jadwal
+            {dev.name} · {activeCount} {en ? (activeCount === 1 ? 'schedule' : 'schedules') : 'jadwal'}
           </span>
           <span className="db-conn-pill">
             <span className="db-conn-dot" style={{ background: DASH_SEV_COLOR[petStatus] || 'var(--st-normal)', color: DASH_SEV_COLOR[petStatus] || 'var(--st-normal)' }} />
-            {HEADLINE[petStatus]}
+            {(HEADLINE[petStatus] && HEADLINE[petStatus][lang]) || HEADLINE.normal[lang]}
           </span>
         </div>
       </div>
 
       <div className="db-kpis">
         <div className="db-kpi">
-          <span className="db-kpi-k">Makan berikutnya</span>
+          <span className="db-kpi-k">{en ? 'Next meal' : 'Makan berikutnya'}</span>
           <div className="db-kpi-v num">{next ? next.feed_time : '—'}</div>
-          <span className="db-kpi-s">{next ? untilText(next.at) : 'Tidak ada jadwal'}</span>
+          <span className="db-kpi-s">{next ? untilText(next.at, lang) : (en ? 'No schedule' : 'Tidak ada jadwal')}</span>
         </div>
         <div className="db-kpi">
-          <span className="db-kpi-k">Isi mangkuk</span>
-          <div className="db-kpi-v num">{fmtNum(bowl, 1)}<small>g</small></div>
-          <span className="db-kpi-s">Diperbarui {timeAgo(bowlAt)}</span>
+          <span className="db-kpi-k">{en ? 'Bowl level' : 'Isi mangkuk'}</span>
+          <div className="db-kpi-v num">{fmtNum(bowl, 1, lang)}<small>g</small></div>
+          <span className="db-kpi-s">{en ? `Updated ${timeAgo(bowlAt, lang)}` : `Diperbarui ${timeAgo(bowlAt, lang)}`}</span>
         </div>
         <div className="db-kpi">
-          <span className="db-kpi-k">Nafsu makan hari ini</span>
-          <div className="db-kpi-v num">{todayPct != null ? fmtNum(todayPct) : '—'}<small>%</small></div>
+          <span className="db-kpi-k">{en ? "Today's appetite" : 'Nafsu makan hari ini'}</span>
+          <div className="db-kpi-v num">{todayPct != null ? fmtNum(todayPct, 0, lang) : '—'}<small>%</small></div>
           <span className="db-kpi-s">
-            {todayPct == null ? 'Belum ada sesi selesai' : todayDrop > 1 ? `Turun ${fmtNum(todayDrop)}%` : 'Sesuai baseline'}
+            {todayPct == null
+              ? (en ? 'No completed sessions yet' : 'Belum ada sesi selesai')
+              : todayDrop > 1
+                ? (en ? `Down ${fmtNum(todayDrop, 0, lang)}%` : `Turun ${fmtNum(todayDrop, 0, lang)}%`)
+                : (en ? 'On baseline' : 'Sesuai baseline')}
           </span>
         </div>
         <div className="db-kpi">
-          <span className="db-kpi-k">Stok wadah</span>
-          <div className={`db-kpi-v num ${dev.hopper_low ? 'low' : ''}`}>{fmtNum(dev.hopper_pct)}<small>%</small></div>
-          <span className="db-kpi-s">±{fmtNum(dev.days_left, 1)} hari lagi</span>
+          <span className="db-kpi-k">{en ? 'Hopper stock' : 'Stok wadah'}</span>
+          <div className={`db-kpi-v num ${dev.hopper_low ? 'low' : ''}`}>{fmtNum(dev.hopper_pct, 0, lang)}<small>%</small></div>
+          <span className="db-kpi-s">{en ? `~${fmtNum(dev.days_left, 1, lang)} days left` : `±${fmtNum(dev.days_left, 1, lang)} hari lagi`}</span>
         </div>
       </div>
 
       <div className="db-tp-sec">
         <div className="db-tp-top">
-          <span className="db-tp-k">Pratinjau threshold · {sim.length} sesi</span>
+          <span className="db-tp-k">{en ? `Threshold preview · ${sim.length} sessions` : `Pratinjau threshold · ${sim.length} sesi`}</span>
           <span className="db-tp-meta num">
             <span>{pet.watch_pct}% / {pet.moderate_pct}% / {pet.urgent_pct}%</span>
-            <Link href="/pet">Atur</Link>
+            <Link href="/pet">{en ? 'Configure' : 'Atur'}</Link>
           </span>
         </div>
         {sim.length ? (
@@ -490,24 +473,24 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
               {sim.map((f) => (
                 <span key={f.id} className="db-tp-dot"
                   style={{ background: DASH_SEV_COLOR[f.status] || 'var(--ink-3)' }}
-                  title={`${fmtDate(f.scheduled_at)} ${fmtTime(f.scheduled_at)} · ${SEVERITY_META[f.status].label}`} />
+                  title={`${fmtDate(f.scheduled_at, lang)} ${fmtTime(f.scheduled_at)} · ${sevLabel(f.status, lang)}`} />
               ))}
             </div>
             <div className="db-tp-foot">
-              <div className="db-tp-thr"><span>Terlama → Terbaru</span></div>
+              <div className="db-tp-thr"><span>{en ? 'Oldest → Latest' : 'Terlama → Terbaru'}</span></div>
               <div className="db-tp-cnt num">
                 {[
-                  ['normal', 'Normal', 'var(--st-normal)'],
-                  ['watch', 'Ringan', 'var(--st-watch)'],
-                  ['moderate', 'Sedang', 'var(--st-moderate)'],
-                  ['urgent', 'Parah', 'var(--st-urgent)'],
-                ].map(([k, lbl, col]) => (
-                  <span key={k}><i style={{ background: col }} />{lbl} <b>{simCounts[k]}</b></span>
+                  ['normal', 'var(--st-normal)'],
+                  ['watch', 'var(--st-watch)'],
+                  ['moderate', 'var(--st-moderate)'],
+                  ['urgent', 'var(--st-urgent)'],
+                ].map(([k, col]) => (
+                  <span key={k}><i style={{ background: col }} />{sevLabel(k, lang)} <b>{simCounts[k]}</b></span>
                 ))}
               </div>
             </div>
           </>
-        ) : <div className="tiny">Belum ada data sesi untuk pratinjau.</div>}
+        ) : <div className="tiny">{en ? 'No session data for preview yet.' : 'Belum ada data sesi untuk pratinjau.'}</div>}
       </div>
 
       <div className="db-chart-sec">
@@ -516,8 +499,8 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
 
       <div className="db-today-sec">
         <div className="db-today-head">
-          <span>Sesi hari ini</span>
-          <Link href="/jadwal">Atur jadwal</Link>
+          <span>{en ? "Today's sessions" : 'Sesi hari ini'}</span>
+          <Link href="/jadwal">{en ? 'Manage schedule' : 'Atur jadwal'}</Link>
         </div>
         {slots.length ? (
           <div className="db-tl-track">
@@ -531,7 +514,7 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
               );
             })}
           </div>
-        ) : <div className="tiny">Tidak ada jadwal aktif.</div>}
+        ) : <div className="tiny">{en ? 'No active schedules.' : 'Tidak ada jadwal aktif.'}</div>}
       </div>
     </article>
   );

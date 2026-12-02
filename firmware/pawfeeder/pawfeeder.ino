@@ -12,8 +12,9 @@
    - RTC + HX711 + HC-SR04 minimal serial reads (t/c/n/p commands)
    - NOT implemented: hopper-percent conversion, feeding cycle, servo/dropper,
      30-minute wait, feeding POST/PATCH, offline queue. Deferred, see plan.md.
-   - DEMO/prototype only: plain HTTP for local LAN dev; TLS verification
-     (WiFiClientSecure.setPeer) is REQUIRED for production and is not enabled here.
+   - TLS verification uses ESP32 Core's built-in Mozilla CA bundle
+     (NetworkClientSecure.useBuiltinCACertBundle) for HTTPS; plain HTTP is
+     still permitted for local LAN demos.
 */
 
 #include <Arduino.h>
@@ -191,16 +192,19 @@ void syncFromNtp() {
 }
 
 // ------------------------------------------------ HTTP helper
-// DEMO ONLY: plain HTTP on LAN dev; WiFiClientSecure.setInsecure() for demo.
-// PRODUCTION MUST verify TLS (setPeer / root cert).
+// HTTPS menggunakan Mozilla Root CA bundle bawaan ESP32 Core (useBuiltinCACertBundle).
+// Plain HTTP tetap didukung untuk server LAN lokal saat demo.
 String httpRequest(const String& url, const String& method, const String& body,
                    int* outCode, String* outResponse, const String& apiKey) {
   WiFiClient plain;
   WiFiClientSecure secure;
-  secure.setInsecure();
   HTTPClient http;
-  if (url.startsWith("https")) http.begin(secure, url);
-  else http.begin(plain, url);
+  if (url.startsWith("https")) {
+    secure.useBuiltinCACertBundle();
+    http.begin(secure, url);
+  } else {
+    http.begin(plain, url);
+  }
   if (apiKey.length() > 0) http.addHeader("X-Device-Key", apiKey);
   http.addHeader("Content-Type", "application/json");
   http.setTimeout(10000);
@@ -289,8 +293,23 @@ void enterProvisioningMode() {
   updateStatusLed();
 }
 
+String htmlEscape(const String& s) {
+  String out;
+  out.reserve(s.length());
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '"') out += "&quot;";
+    else if (c == '\'') out += "&#39;";
+    else out += c;
+  }
+  return out;
+}
+
 String portalHtml() {
-  String curUrl = savedApiUrl.length() > 0 ? savedApiUrl : String(DEFAULT_API_BASE_URL);
+  String curUrl = htmlEscape(savedApiUrl.length() > 0 ? savedApiUrl : String(DEFAULT_API_BASE_URL));
   return "<!DOCTYPE html><html lang='id'><head><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width, initial-scale=1'>"
          "<title>PawFeeder Setup</title>"
@@ -335,7 +354,7 @@ String successHtml(const String& name) {
          "<style>body{font-family:system-ui;background:#f5f7fa;padding:24px;max-width:420px;margin:auto;color:#1a1a1a;text-align:center;padding-top:48px}"
          "h1{color:#15803d;font-size:24px}</style></head><body>"
          "<h1>Berhasil Terhubung!</h1>"
-         "<p>Perangkat '" + name + "' terhubung. Portal akan otomatis berakhir — HP bisa kembali ke WiFi rumah.</p>"
+         "<p>Perangkat '" + htmlEscape(name) + "' terhubung. Portal akan otomatis berakhir — HP bisa kembali ke WiFi rumah.</p>"
          "</body></html>";
 }
 
@@ -344,13 +363,9 @@ String errorHtml(const String& msg) {
          "<title>PawFeeder — Error</title>"
          "<style>body{font-family:system-ui;background:#f5f7fa;padding:24px;max-width:420px;margin:auto;color:#1a1a1a}"
          "h1{color:#b91c1c;font-size:20px}</style></head><body>"
-         "<h1>Gagal</h1><p>" + msg + "</p>"
+         "<h1>Gagal</h1><p>" + htmlEscape(msg) + "</p>"
          "<a href='/' style='color:#2563eb'>Coba lagi</a>"
          "</body></html>";
-}
-
-String errorHtmlMessage(const String& line) {
-  return line;
 }
 
 void portalPairPost() {

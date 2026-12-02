@@ -1,17 +1,18 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Icon from '@/frontend/components/Icon';
 import Modal from '@/frontend/components/Modal';
 import { useApp } from '@/frontend/components/AppShell';
 import { useAction, useData } from '@/frontend/components/hooks';
 import { Loading, LoadError } from '@/frontend/components/ui';
-import { createPairToken, getDevice, getSession, LOW_STOCK_PCT, markRefilled, regenerateApiKey, updateDeviceName, unpairDevice } from '@/frontend/data/api';
-import { fmtDate, fmtNum, fmtTime, timeAgo } from '@/frontend/utils/format';
-
-const TITLE = 'Daftar perangkat';
+import { PairingFlow } from '@/frontend/components/views/ConnectDeviceView';
+import { getDevice, markRefilled, regenerateApiKey, updateDeviceName, unpairDevice } from '@/frontend/data/api';
+import { fmtDate, fmtNum, timeAgo } from '@/frontend/utils/format';
 
 export default function DeviceView() {
-  const { toast, live, refresh, deviceId, devices } = useApp();
+  const { toast, live, refresh, deviceId, devices, lang = 'id' } = useApp();
+  const en = lang === 'en';
+  const title = en ? 'Devices' : 'Daftar perangkat';
   const [busy, run] = useAction();
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState(null); // 'rename' | 'regen' | 'unpair' | 'claim'
@@ -19,24 +20,23 @@ export default function DeviceView() {
   const [newKey, setNewKey] = useState(null);
   const state = useData(() => getDevice(deviceId), [deviceId]);
 
-  if (state.error && !state.data) return <LoadError title={TITLE} message={state.error} />;
-  if (!state.data) return <Loading title={TITLE} />;
+  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (!state.data) return <Loading title={title} />;
   const dev = state.data;
   const bowl = live ? live.bowl : dev.bowl_weight_g;
-  const bowlAt = live ? live.at : dev.bowl_read_at;
   const seen = live ? live.at : dev.last_seen_at;
 
-  const statusText = dev.online ? 'Terhubung' : 'Terputus';
+  const statusText = dev.online ? (en ? 'Connected' : 'Terhubung') : (en ? 'Disconnected' : 'Terputus');
   const statusClass = dev.online ? 'online' : 'offline';
 
   return (
     <>
       <header className="topbar topbar-display">
-        <h1>{TITLE}</h1>
+        <h1>{title}</h1>
         <div className="spacer" />
         <button className="btn btn-primary btn-square-framed" type="button" onClick={() => setModal('claim')}>
           <span className="btn-sq-ic"><Icon name="plus" /></span>
-          Hubungkan perangkat baru
+          {en ? 'Connect new device' : 'Hubungkan perangkat baru'}
         </button>
       </header>
 
@@ -48,7 +48,7 @@ export default function DeviceView() {
             <span className={`device-status ${statusClass}`}><span className="device-dot" />{statusText}</span>
           </div>
           <div className="device-meta-right">
-            <span className="num">{fmtNum(dev.hopper_pct)}% · {fmtNum(bowl, 1)} g</span>
+            <span className="num">{fmtNum(dev.hopper_pct, 0, lang)}% · {fmtNum(bowl, 1, lang)} g</span>
             <span className="device-chev-btn">
               <svg className={`ic device-chev ${open ? 'open' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
@@ -61,35 +61,37 @@ export default function DeviceView() {
           <div className="device-drawer">
             <div className="device-sec device-info-band">
               <div className="device-sec-head">
-                <h3>Informasi perangkat</h3>
-                <button className="btn btn-ghost btn-sm" type="button" onClick={() => setModal('rename')}><Icon name="edit" />Ubah nama</button>
+                <h3>{en ? 'Device info' : 'Informasi perangkat'}</h3>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={() => setModal('rename')}>
+                  <Icon name="edit" />{en ? 'Rename' : 'Ubah nama'}
+                </button>
               </div>
               <div className="device-info-strip">
-                <div className="device-info-cell"><span className="device-info-k">Nama</span><span className="device-info-v">{dev.name}</span></div>
+                <div className="device-info-cell"><span className="device-info-k">{en ? 'Name' : 'Nama'}</span><span className="device-info-v">{dev.name}</span></div>
                 <div className="device-info-cell"><span className="device-info-k">Device ID</span><span className="device-info-v num">#{dev.id}</span></div>
-                <div className="device-info-cell"><span className="device-info-k">Dipasangkan</span><span className="device-info-v">{fmtDate(dev.paired_at)}</span></div>
-                <div className="device-info-cell"><span className="device-info-k">Terakhir aktif</span><span className="device-info-v">{timeAgo(seen)}</span></div>
+                <div className="device-info-cell"><span className="device-info-k">{en ? 'Paired on' : 'Dipasangkan'}</span><span className="device-info-v">{fmtDate(dev.paired_at, lang)}</span></div>
+                <div className="device-info-cell"><span className="device-info-k">{en ? 'Last active' : 'Terakhir aktif'}</span><span className="device-info-v">{timeAgo(seen, lang)}</span></div>
               </div>
             </div>
 
             <div className="device-sec hopper-summary">
               <div className="device-sec-head">
-                <h3>Stok hopper</h3>
+                <h3>{en ? 'Hopper stock' : 'Stok hopper'}</h3>
                 <button className="btn btn-primary btn-sm" type="button" disabled={busy}
-                  onClick={() => run(() => markRefilled(deviceId), 'Stok ditandai penuh')}>
-                  <Icon name="refresh" />Sudah diisi ulang
+                  onClick={() => run(() => markRefilled(deviceId), en ? 'Stock marked as full' : 'Stok ditandai penuh')}>
+                  <Icon name="refresh" />{en ? 'Mark refilled' : 'Sudah diisi ulang'}
                 </button>
               </div>
               <div className="hopper-pair">
                 <div className="hopper-item">
-                  <span className="hopper-lbl">Stok wadah</span>
-                  <span className="hopper-num num">{fmtNum(dev.hopper_pct)}<small>%</small></span>
-                  <span className="muted small">±{fmtNum(dev.days_left, 1)} hari lagi</span>
+                  <span className="hopper-lbl">{en ? 'Hopper level' : 'Stok wadah'}</span>
+                  <span className="hopper-num num">{fmtNum(dev.hopper_pct, 0, lang)}<small>%</small></span>
+                  <span className="muted small">{en ? `~${fmtNum(dev.days_left, 1, lang)} days left` : `±${fmtNum(dev.days_left, 1, lang)} hari lagi`}</span>
                 </div>
                 <div className="hopper-item">
-                  <span className="hopper-lbl">Isi mangkuk</span>
-                  <span className="hopper-num num">{fmtNum(bowl, 1)}<small>g</small></span>
-                  <span className="muted small">Saat ini</span>
+                  <span className="hopper-lbl">{en ? 'Bowl level' : 'Isi mangkuk'}</span>
+                  <span className="hopper-num num">{fmtNum(bowl, 1, lang)}<small>g</small></span>
+                  <span className="muted small">{en ? 'Current' : 'Saat ini'}</span>
                 </div>
               </div>
               <div className={`meter ${dev.hopper_low ? 'low' : ''}`}>
@@ -98,23 +100,26 @@ export default function DeviceView() {
               {dev.hopper_low && (
                 <div className="hopper-warn-line">
                   <Icon name="alert" />
-                  <span>Stok hampir habis — isi ulang lalu tekan “Sudah diisi ulang”.</span>
+                  <span>{en ? 'Food stock is running low — refill the hopper and press "Mark refilled".' : 'Stok hampir habis — isi ulang lalu tekan “Sudah diisi ulang”.'}</span>
                 </div>
               )}
             </div>
             <div className="device-sec device-sec-key">
               <div className="device-sec-head">
-                <h3>API key perangkat</h3>
-                <button className="btn btn-sm" type="button" onClick={() => setModal('regen')}><Icon name="key" />Buat key baru</button>
+                <h3>{en ? 'Device API key' : 'API key perangkat'}</h3>
+                <button className="btn btn-sm" type="button" onClick={() => setModal('regen')}>
+                  <Icon name="key" />{en ? 'Generate new key' : 'Buat key baru'}
+                </button>
               </div>
               {newKey ? (
                 <>
                   <div className="keybox">{newKey}</div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
                     <button className="btn btn-sm" type="button" onClick={async () => {
-                      try { await navigator.clipboard.writeText(newKey); toast('API key disalin'); } catch { toast('Gagal menyalin, salin manual', 'alert'); }
-                    }}><Icon name="copy" />Salin</button>
-                    <span className="tiny">Simpan sekarang — key tidak ditampilkan lagi.</span>
+                      try { await navigator.clipboard.writeText(newKey); toast(en ? 'API key copied' : 'API key disalin'); }
+                      catch { toast(en ? 'Copy failed, please copy manually' : 'Gagal menyalin, salin manual', 'alert'); }
+                    }}><Icon name="copy" />{en ? 'Copy' : 'Salin'}</button>
+                    <span className="tiny">{en ? 'Save now — this key will not be shown again.' : 'Simpan sekarang — key tidak ditampilkan lagi.'}</span>
                   </div>
                 </>
               ) : (
@@ -125,7 +130,7 @@ export default function DeviceView() {
               <div className="device-sec-head">
                 <h3>Pairing</h3>
                 <button className="btn btn-sm btn-danger" type="button" disabled={busy} onClick={() => setModal('unpair')}>
-                  <Icon name="alert" />Lepaskan pairing
+                  <Icon name="alert" />{en ? 'Unpair device' : 'Lepaskan pairing'}
                 </button>
               </div>
             </div>
@@ -134,29 +139,32 @@ export default function DeviceView() {
       </article>
 
       {modal === 'claim' && (
-        <ClaimModal existingCount={devices.length} onClose={() => setModal(null)} onDone={() => { setModal(null); refresh(); }} />
+        <Modal onClose={() => setModal(null)}>
+          <h3>{en ? 'Connect new device' : 'Hubungkan perangkat baru'}</h3>
+          <PairingFlow existingCount={devices.length} onCancel={() => setModal(null)} onConnected={() => { setModal(null); refresh(); }} />
+        </Modal>
       )}
       {modal === 'rename' && (
-        <RenameModal current={dev.name} busy={busy} onClose={() => setModal(null)} onSave={async (name) => {
-          if (await run(() => updateDeviceName(deviceId, name), 'Nama perangkat diperbarui')) setModal(null);
+        <RenameModal current={dev.name} busy={busy} lang={lang} onClose={() => setModal(null)} onSave={async (name) => {
+          if (await run(() => updateDeviceName(deviceId, name), en ? 'Device name updated' : 'Nama perangkat diperbarui')) setModal(null);
         }} />
       )}
       {modal === 'regen' && (
         <Modal onClose={() => setModal(null)}>
           <div className="confirm-dialog">
-            <h3>Buat API key baru?</h3>
-            <p className="confirm-dialog-lead">Key lama langsung tidak berlaku dan perangkat perlu dikonfigurasi ulang.</p>
+            <h3>{en ? 'Generate a new API key?' : 'Buat API key baru?'}</h3>
+            <p className="confirm-dialog-lead">{en ? 'The old key stops working immediately and the device must be reconfigured.' : 'Key lama langsung tidak berlaku dan perangkat perlu dikonfigurasi ulang.'}</p>
             <ul className="confirm-dialog-list">
-              <li>Dipakai perangkat untuk sinkronisasi data ke server.</li>
-              <li>Key baru hanya ditampilkan sekali — segera simpan setelah dibuat.</li>
+              <li>{en ? 'Used by the device to sync readings and meals to the server.' : 'Dipakai perangkat untuk sinkronisasi data ke server.'}</li>
+              <li>{en ? 'The new key is shown only once — save it immediately after generating.' : 'Key baru hanya ditampilkan sekali — segera simpan setelah dibuat.'}</li>
             </ul>
             <div className="modal-actions">
-              <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>Cancel</button>
+              <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>{en ? 'Cancel' : 'Batal'}</button>
               <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
                 let key = null;
                 const ok = await run(async () => { key = await regenerateApiKey(deviceId); });
                 if (ok) { setModal(null); setNewKey(key); }
-              }}><Icon name="key" />{busy ? 'Membuat…' : 'Ya, buat baru'}</button>
+              }}><Icon name="key" />{busy ? (en ? 'Generating…' : 'Membuat…') : (en ? 'Yes, generate new' : 'Ya, buat baru')}</button>
             </div>
           </div>
         </Modal>
@@ -165,39 +173,38 @@ export default function DeviceView() {
         <Modal onClose={() => { if (busy) return; setModal(null); setUnpairCode(null); }}>
           {unpairCode ? (
             <>
-              <h3>Perangkat dilepas</h3>
-              <p className="muted small">Kode pairing lama tidak berlaku lagi. AI apa saja yang ter-reset:</p>
-              <div className="tiny muted" style={{ marginTop: 10 }}><b>Kode pairing baru</b></div>
+              <h3>{en ? 'Device unpaired' : 'Perangkat dilepas'}</h3>
+              <p className="muted small">{en ? 'The old pairing credentials are no longer valid. New credentials generated:' : 'Kode pairing lama tidak berlaku lagi. Kredensial baru:'}</p>
+              <div className="tiny muted" style={{ marginTop: 10 }}><b>{en ? 'New pairing code' : 'Kode pairing baru'}</b></div>
               <div className="keybox" style={{ marginTop: 6 }}>{unpairCode.code}</div>
-              <div className="tiny muted" style={{ marginTop: 12 }}><b>API key baru</b> (lama tidak berlaku)</div>
+              <div className="tiny muted" style={{ marginTop: 12 }}><b>{en ? 'New API key' : 'API key baru'}</b> ({en ? 'old key revoked' : 'lama tidak berlaku'})</div>
               <div className="keybox" style={{ marginTop: 6 }}>{unpairCode.apiKey}</div>
               <div className="modal-actions">
                 <button className="btn btn-sm" type="button" onClick={async () => {
-                  try { await navigator.clipboard.writeText(unpairCode.apiKey); toast('API key baru disalin'); } catch { toast('Gagal menyalin, salin manual', 'alert'); }
-                }}><Icon name="copy" />Salin key</button>
-                <button className="btn btn-primary" type="button" onClick={() => { setModal(null); setUnpairCode(null); refresh(); }}>Selesai</button>
+                  try { await navigator.clipboard.writeText(unpairCode.apiKey); toast(en ? 'New API key copied' : 'API key baru disalin'); }
+                  catch { toast(en ? 'Copy failed, please copy manually' : 'Gagal menyalin, salin manual', 'alert'); }
+                }}><Icon name="copy" />{en ? 'Copy key' : 'Salin key'}</button>
+                <button className="btn btn-primary" type="button" onClick={() => { setModal(null); setUnpairCode(null); refresh(); }}>{en ? 'Done' : 'Selesai'}</button>
               </div>
             </>
           ) : (
-            <>
-              <div className="confirm-dialog">
-                <h3>Lepaskan pairing?</h3>
-                <p className="confirm-dialog-lead">Perangkat akan diputus dari akun ini dan kembali ke mode pairing.</p>
-                <ul className="confirm-dialog-list">
-                  <li>Riwayat makan, profil pet, dan jadwal dihapus permanen.</li>
-                  <li>Data bowl &amp; hopper direset ke kosong.</li>
-                  <li>API key &amp; kode pairing lama hangus (perlu setup ulang).</li>
-                </ul>
-                <div className="modal-actions">
-                  <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>Cancel</button>
-                  <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
-                    let code = null;
-                    const ok = await run(async () => { code = await unpairDevice(deviceId); });
-                    if (ok) setUnpairCode({ code: code.pairing_code, apiKey: code.api_key });
-                  }}><Icon name="alert" />{busy ? 'Memproses…' : 'Ya, lepaskan'}</button>
-                </div>
+            <div className="confirm-dialog">
+              <h3>{en ? 'Unpair this device?' : 'Lepaskan pairing?'}</h3>
+              <p className="confirm-dialog-lead">{en ? 'This device will be disconnected from your account and return to pairing mode.' : 'Perangkat akan diputus dari akun ini dan kembali ke mode pairing.'}</p>
+              <ul className="confirm-dialog-list">
+                <li>{en ? 'Feeding history, pet profile, and schedules will be permanently removed.' : 'Riwayat makan, profil pet, dan jadwal dihapus permanen.'}</li>
+                <li>{en ? 'Bowl and hopper readings will be reset.' : 'Data bowl & hopper direset ke kosong.'}</li>
+                <li>{en ? 'The old API key and pairing code will be revoked (requires setup again).' : 'API key & kode pairing lama hangus (perlu setup ulang).'}</li>
+              </ul>
+              <div className="modal-actions">
+                <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>{en ? 'Cancel' : 'Batal'}</button>
+                <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
+                  let code = null;
+                  const ok = await run(async () => { code = await unpairDevice(deviceId); });
+                  if (ok) setUnpairCode({ code: code.pairing_code, apiKey: code.api_key });
+                }}><Icon name="alert" />{busy ? (en ? 'Unpairing…' : 'Memproses…') : (en ? 'Yes, unpair' : 'Ya, lepaskan')}</button>
               </div>
-            </>
+            </div>
           )}
         </Modal>
       )}
@@ -205,96 +212,8 @@ export default function DeviceView() {
   );
 }
 
-function ClaimModal({ existingCount, onClose, onDone }) {
-  const { toast } = useApp();
-  const [pairInfo, setPairInfo] = useState(null);
-  const [secondsLeft, setSecondsLeft] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  const [done, setDone] = useState(false);
-
-  const fetchToken = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setPairInfo(await createPairToken());
-    } catch (err) {
-      setError(err.message || 'Gagal membuat kode pairing.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  useEffect(() => { fetchToken(); }, []);
-
-  useEffect(() => {
-    if (!pairInfo) return;
-    const tick = () => setSecondsLeft(Math.ceil((new Date(pairInfo.expires_at) - Date.now()) / 1000));
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, [pairInfo]);
-
-  useEffect(() => {
-    if (done) return;
-    const t = setInterval(async () => {
-      try {
-        const session = await getSession();
-        if (session && session.devices && session.devices.length > existingCount) {
-          setDone(true);
-          toast('Perangkat berhasil terhubung');
-          onDone();
-        }
-      } catch { /* coba lagi siklus berikutnya */ }
-    }, 3000);
-    return () => clearInterval(t);
-  }, [done, existingCount, onDone, toast]);
-
-  const fmtCountdown = (sec) => {
-    const s = Math.max(0, sec);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
-  const token = pairInfo && pairInfo.token ? pairInfo.token.replace(/(\d{3})(\d{3})/, '$1 $2') : '';
-  const expired = pairInfo && secondsLeft <= 0;
-
-  const copyToken = async () => {
-    if (!pairInfo) return;
-    try {
-      await navigator.clipboard.writeText(pairInfo.token);
-      toast('Kode disalin');
-    } catch {
-      toast('Gagal menyalin, salin manual', 'alert');
-    }
-  };
-
-  return (
-    <Modal onClose={onClose}>
-      <h3>Hubungkan perangkat baru</h3>
-      {error && <div className="tiny" role="status" style={{ color: 'var(--st-urgent-ink)' }}>{error}</div>}
-      {pairInfo && !error && <div className="pair-code-box">{token}</div>}
-      {pairInfo && (
-        <div className="pair-wait">
-          {expired ? 'Kode kedaluwarsa' : 'Menunggu perangkat terhubung…'}
-          {!expired && <span className="num">Kode kadaluarsa dalam {fmtCountdown(secondsLeft)}</span>}
-        </div>
-      )}
-      <ol className="pair-steps">
-        <li>Nyalakan PawFeeder baru (atau tahan tombol BOOT 5 detik sampai LED kedip cepat)</li>
-        <li>Sambungkan WiFi ke 'PawFeeder-XXXX', lalu buka http://192.168.4.1/</li>
-        <li>Pilih WiFi rumah (2.4 GHz), masukkan password + kode 6 digit dari dashboard, klik 'Hubungkan'</li>
-      </ol>
-      <div className="modal-actions" style={{ marginTop: 14 }}>
-        <button className="btn btn-ghost" type="button" onClick={onClose}>Batal</button>
-        <button className="btn btn-sm" type="button" onClick={copyToken} disabled={!pairInfo}>Salin kode</button>
-        <button className="btn btn-primary" type="button" onClick={fetchToken} disabled={busy}>
-          {busy ? 'Membuat…' : 'Buat kode baru'}
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
-function RenameModal({ current, busy, onClose, onSave }) {
+function RenameModal({ current, busy, lang = 'id', onClose, onSave }) {
+  const en = lang === 'en';
   const [name, setName] = useState(current);
   const onSubmit = (e) => {
     e.preventDefault();
@@ -303,15 +222,15 @@ function RenameModal({ current, busy, onClose, onSave }) {
   };
   return (
     <Modal onClose={onClose}>
-      <h3>Ubah nama perangkat</h3>
+      <h3>{en ? 'Rename device' : 'Ubah nama perangkat'}</h3>
       <form className="form" style={{ marginTop: 14 }} onSubmit={onSubmit}>
         <div className="field">
-          <label htmlFor="dName">Nama</label>
+          <label htmlFor="dName">{en ? 'Name' : 'Nama'}</label>
           <input className="input" id="dName" maxLength={40} required value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="modal-actions">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Batal</button>
-          <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan'}</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>{en ? 'Cancel' : 'Batal'}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? (en ? 'Saving…' : 'Menyimpan…') : (en ? 'Save' : 'Simpan')}</button>
         </div>
       </form>
     </Modal>

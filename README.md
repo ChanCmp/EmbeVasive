@@ -1,20 +1,20 @@
 # PawFeeder (EmbeVasive)
 
-IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, feeding schedules, and hopper stock monitoring. Uses a Captive Portal + 6-digit reverse-claim flow so the ESP32 can be paired without an onboard display or QR label.
+IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, feeding schedules, and hopper stock monitoring. Uses a Captive Portal + 6-digit reverse-claim flow so the ESP32 can be paired without an onboard display or QR label, with full Indonesian / English (`ID` / `EN`) UI switching.
 
 ## Downloads
 
 Pre-packaged archives are available under **[Releases](https://github.com/ChanCmp/EmbeVasive/releases)**:
 
-- `pawfeeder-beta-v0.5-demo.zip` - Core app ready for demo (Next.js app, Supabase SQL, production ESP32 firmware, without `node_modules` or `.next`).
-- `pawfeeder-beta-v0.5-experiments.zip` - Separate archive with experimental firmware sketches (`demo`, `hardware`, `net-test`, `provision`) and API test files (`requests.http`, Postman collection).
+- `pawfeeder-beta-v0.6-demo.zip` - Core app ready for demo (Next.js app, Supabase SQL, production ESP32 firmware, without `node_modules` or `.next`).
+- `pawfeeder-beta-v0.6-experiments.zip` - Separate archive with experimental firmware sketches (`demo`, `hardware`, `net-test`, `provision`) and API test files (`requests.http`, Postman collection).
 
 ## Project Structure
 
 ```text
 app/                Next.js 16 App Router pages and /api/* route handlers
 backend/            API logic, device/user auth, and Supabase server client
-frontend/           UI components, views, API client, and mock adapter
+frontend/           UI components, views, i18n (ID/EN), API client, and mock adapter
 shared/             Shared domain logic (appetite severity & baseline)
 database/           Supabase schema.sql, seed.sql, and migration scripts
 firmware/pawfeeder/ Production ESP32 sketch (pawfeeder.ino)
@@ -26,7 +26,7 @@ scripts/            Domain unit check (npm test)
 **Software**
 - Node.js 18+ (20 LTS recommended)
 - Supabase project (for live database & ESP32 pairing)
-- Arduino IDE / CLI + ESP32 board core (only needed if re-flashing; libraries: `RTClib`, `HX711`, `ArduinoJson` v7)
+- Arduino IDE / CLI + ESP32 board core 4.0+ (only needed if re-flashing; libraries: `RTClib`, `HX711`, `ArduinoJson` v7)
 
 **Hardware**
 - ESP32 DevKit flashed with `firmware/pawfeeder/pawfeeder.ino`
@@ -57,7 +57,7 @@ npm test
 Copy `.env.example` to `.env.local`.
 
 **Live mode (Supabase + ESP32):**
-1. Run `database/schema.sql` in the Supabase SQL Editor (optionally run `database/seed.sql` for sample records).
+1. Run `database/schema.sql` in the Supabase SQL Editor (or `database/migrate-reverse-pair.sql` if upgrading an existing database). Optionally run `database/seed.sql` for sample records.
 2. Make sure Email auth is enabled in Supabase Authentication.
 3. Fill in `.env.local` from *Project Settings -> API*:
 
@@ -100,10 +100,10 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 
 ## ESP32 Pairing Flow
 
-1. Sign in at `http://localhost:3000/login`, open **Perangkat**, and generate a **6-digit pairing code**.
+1. Sign in at `http://localhost:3000/login`, open **Devices / Perangkat**, and generate a **6-digit pairing code**.
 2. Power on the ESP32. Unpaired devices (or after holding `BOOT` for 5 seconds) blink rapidly and broadcast an open AP named `PawFeeder-XXXX`.
 3. Connect your phone to `PawFeeder-XXXX` (temporarily disable mobile data if the portal does not pop up) and open `http://192.168.4.1/`.
-4. Select your 2.4 GHz WiFi, enter the WiFi password, the 6-digit pairing code, and the dashboard URL (`http://<HOST_IP>:3000`).
+4. Select your 2.4 GHz WiFi, enter the WiFi password, the 6-digit pairing code, and the dashboard URL (`http://<HOST_IP>:3000` or your HTTPS production URL — HTTPS uses the built-in Mozilla CA bundle).
 5. Submit. Once connected and claimed, the status LED turns solid and the device appears online in the dashboard.
 
 ## ESP32 Reference
