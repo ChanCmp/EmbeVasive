@@ -212,6 +212,22 @@ export default function AppShell({ children }) {
           </div>
         </aside>
 
+        <header className="mobile-topbar">
+          <Link href="/" className="mobile-brand">
+            <span className="brand-logo"><Icon name="paw" /></span>
+            <span className="brand-name">PawFeeder</span>
+          </Link>
+          <div className="mobile-topbar-actions">
+            <button type="button" className="mobile-top-btn" onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
+              <Icon name={themeIcon} />
+            </button>
+            <button type="button" className="mobile-top-btn mobile-top-lang" data-lang={lang} onClick={toggleLang} aria-label={langLabel} title={langLabel}>
+              <span>{langCode}</span>
+            </button>
+            <UserMenuDropup user={user} logout={logout} toast={toast} lang={lang} prefix="um" compact />
+          </div>
+        </header>
+
         {pathname === '/' && (
           <>
             <button type="button" className="theme-fab" onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
@@ -247,7 +263,7 @@ export default function AppShell({ children }) {
 
 const USER_AVATAR_KEY = 'petfeeder.userAvatar';
 
-function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', showChev = false }) {
+function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', compact = false }) {
   const [open, setOpen] = useState(false);
   const [avatar, setAvatar] = useState(null);
   const wrapRef = useRef(null);
@@ -317,9 +333,9 @@ function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', show
   };
 
   return (
-    <div className={`${prefix}-wrap`} ref={wrapRef}>
+    <div className={`${prefix}-wrap ${compact ? `${prefix}-compact` : ''}`.trim()} ref={wrapRef}>
       {open && (
-        <div className={`${prefix}-menu`} role="menu" aria-label={lang === 'en' ? 'Account menu' : 'Menu akun'}>
+        <div className={`${prefix}-menu ${compact ? `${prefix}-menu-down` : ''}`.trim()} role="menu" aria-label={lang === 'en' ? 'Account menu' : 'Menu akun'}>
           <div className={`${prefix}-head`} aria-disabled="true">{email}</div>
           <button type="button" className={`${prefix}-item`} role="menuitem" onClick={openChangePw}>
             <Icon name="lock" /><span>{lang === 'en' ? 'Change password' : 'Ganti password'}</span>
@@ -349,7 +365,7 @@ function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', show
             <img src={avatar} alt={lang === 'en' ? 'Profile photo' : 'Foto profil'} />
           ) : initial}
         </div>
-        <div className={`${prefix}-email`}>{email}</div>
+        {!compact && <div className={`${prefix}-email`}>{email}</div>}
       </button>
     </div>
   );

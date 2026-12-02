@@ -1356,9 +1356,9 @@ svg.ic { width: 19px; height: 19px; flex: none; stroke: currentColor; fill: none
 /* foto pet — tombol: klik untuk unggah/ganti */
 .hero-pet {
   width: 96px; height: 96px; border-radius: 28px; flex: none;
-  background: rgba(255,255,255,.18); border: 2px dashed rgba(255,255,255,.55);
+  background: var(--muted); border: 1.5px dashed var(--border-2);
   position: relative; overflow: hidden; z-index: 1;
-  padding: 0; cursor: pointer; color: rgba(255,255,255,.9);
+  padding: 0; cursor: pointer; color: var(--muted-foreground);
   transition: transform .12s ease;
 }
 .hero-pet:hover { transform: scale(1.03); }
@@ -1860,3 +1860,79 @@ a.btn { text-decoration: none; }
 .pair-code-box { font-size: 32px; font-weight: 800; letter-spacing: 0.18em; text-align: center; padding: 14px 16px; border-radius: var(--radius); background: var(--muted); border: 1px solid var(--border); color: var(--foreground); }
 .pair-steps { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted-foreground); }
 .pair-wait { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sidebar-primary); margin-top: 12px; }
+
+/* ========================================================= mobile polish & topbar */
+.mobile-topbar { display: none; }
+.hist-pill-wrap .input.hist-pill-pet { padding-left: 36px; padding-right: 34px; }
+.device-meta-right { flex-shrink: 0; white-space: nowrap; }
+.device-meta-right > .num { white-space: nowrap; }
+
+.um-compact { width: auto; }
+.um-compact .um-btn {
+  width: 36px; height: 36px; padding: 0;
+  border-radius: 999px; justify-content: center;
+}
+.um-compact .um-av { width: 32px; height: 32px; font-size: 12.5px; }
+.um-menu-down {
+  bottom: auto; top: calc(100% + 8px);
+  left: auto; right: 0; min-width: 224px;
+}
+
+@media (max-width: 860px) {
+  .app { flex-direction: column; }
+  .theme-fab, .lang-fab { display: none; }
+  .mobile-topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    position: sticky; top: 0; z-index: 42;
+    padding: 10px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .mobile-brand {
+    display: inline-flex; align-items: center; gap: 9px;
+    text-decoration: none; color: var(--foreground);
+  }
+  .mobile-brand .brand-logo { width: 30px; height: 30px; border-radius: 50%; }
+  .mobile-brand .brand-logo svg.ic { width: 16px; height: 16px; }
+  .mobile-brand .brand-name { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; }
+  .mobile-topbar-actions { display: inline-flex; align-items: center; gap: 6px; }
+  .mobile-top-btn {
+    width: 36px; height: 36px; border-radius: var(--radius);
+    display: grid; place-items: center;
+    background: transparent; border: 1px solid transparent;
+    color: var(--muted-foreground); cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .mobile-top-btn:hover { background: var(--accent); border-color: var(--border); color: var(--foreground); }
+  .mobile-top-btn svg.ic { width: 18px; height: 18px; }
+  .mobile-top-lang { font-family: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; line-height: 1; }
+  .main.main-oled { padding: 18px 16px 96px; }
+  .db-head h1 { font-size: 28px; }
+}
+
+@media (max-width: 640px) {
+  .notif-row {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 12px;
+    row-gap: 4px;
+    padding: 13px 14px;
+  }
+  .notif-ic { grid-row: 1 / 3; align-self: center; width: 38px; height: 38px; }
+  .notif-title {
+    grid-column: 2;
+    grid-row: 1;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.32;
+    font-size: 13.5px;
+  }
+  .notif-right {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .notif-chev { margin-left: auto; }
+}

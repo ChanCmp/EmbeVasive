@@ -6,8 +6,8 @@ IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, fee
 
 Pre-packaged archives are available under **[Releases](https://github.com/ChanCmp/EmbeVasive/releases)**:
 
-- `pawfeeder-beta-v0.6-demo.zip` - Core app ready for demo (Next.js app, Supabase SQL, production ESP32 firmware, without `node_modules` or `.next`).
-- `pawfeeder-beta-v0.6-experiments.zip` - Separate archive with experimental firmware sketches (`demo`, `hardware`, `net-test`, `provision`) and API test files (`requests.http`, Postman collection).
+- `pawfeeder-beta-v0.6.1-demo.zip` - Core app ready for demo (Next.js app, Supabase SQL, production ESP32 firmware, without `node_modules` or `.next`).
+- `pawfeeder-beta-v0.6.1-experiments.zip` - Separate archive with experimental firmware sketches (`demo`, `hardware`, `net-test`, `provision`) and API test files (`requests.http`, Postman collection).
 
 ## Project Structure
 
