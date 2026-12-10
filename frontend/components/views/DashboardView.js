@@ -28,10 +28,8 @@ export default function DashboardView() {
     const [feedings, baseline, notifs] = hasProfile ? await Promise.all([
       getFeedings(deviceId, { days: 21 }).catch(() => []), getBaseline(deviceId).catch(() => null), getNotifications(deviceId).catch(() => []),
     ]) : [[], null, []];
-    const allPets = await Promise.all(devices.map(async (d) => {
-      try { return await getPet(d.id); } catch { return null; }
-    }));
-    const petsByDevice = Object.fromEntries(devices.map((d, i) => [d.id, allPets[i]]));
+    // pakai pet_name dari /api/user (satu sumber) — hindari N+1 getPet per device
+    const petsByDevice = Object.fromEntries(devices.map((d) => [d.id, d.pet_name && d.pet_name.trim() ? { name: d.pet_name.trim() } : null]));
     return { dev, pet, schedules, feedings, baseline, notifs, petsByDevice };
   }, [deviceId, devices.length]);
   // Profil aktif = perangkat yang punya pet bernama; menu utama selalu tampilkan profil valid
