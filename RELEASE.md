@@ -15,6 +15,8 @@ This release: end-to-end pairing, provisioning portal, multi-device/pet, and har
 - **C1**: `migrate-device-user-unique.sql` marked OBSOLETE (protects migration order).
 - **C2**: `.gitignore` adds `build/`, `.impeccable/`.
 - Pairing atomicity, portal htmlEscape, firmware TLS, PairingFlow unification, photo-delete warnings.
+- **Dashboard N+1**: `DashboardView` now reads `pet_name` from `/api/user` (no per-device `getPet`).
+- **Repo hygiene**: removed duplicate `beta build/` tree and superseded sketches (`provision`, `net-test`, `hardware`).
 
 ## Known (not runtime bugs)
-- In-memory rate limit (single-instance); open AP prototype; 95% flash headroom; public photo bucket.
+- AP pass hardcoded; 95% flash headroom; public photo bucket.
