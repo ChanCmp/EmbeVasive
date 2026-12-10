@@ -22,3 +22,10 @@ desktop.ini
 # Firmware secrets (per-device, never committed)
 secrets.h
 firmware/*/secrets.h
+
+# Artefak build & tool design (jangan di-commit)
+build/
+.impeccable/
+
+# Toolchain arduino lokal (bukan source)
+tools/

@@ -1,0 +1,465 @@
+{
+  "meta": {
+    "document": "PawFeeder Headless ESP32 Pairing Blueprint",
+    "method": "Reverse-Claim via Captive Portal (6-Digit Short-Lived Token)",
+    "version": "1.0.0",
+    "target_workspace": "E:\\LLM\\OMP\\projects\\pervasiv",
+    "hardware_constraints": [
+      "ESP32 headless (tanpa OLED/LCD/layar sama sekali)",
+      "Tanpa label QR fisik atau stiker pairing code di casing",
+      "Memanfaatkan tombol fisik BOOT bawaan ESP32 DevKit (GPIO 0) dan LED onboard (GPIO 2)"
+    ],
+    "stack": {
+      "frontend": "Next.js 16.4.6 (App Router, pure JS, tanpa Tailwind/shadcn), React 19.3.1, Supabase Auth & Realtime",
+      "backend": "Next.js Route Handlers (app/api/* -> backend/routes/*), @supabase/supabase-js service_role, Node crypto (SHA-256, randomBytes, randomInt)",
+      "database": "Supabase PostgreSQL",
+      "firmware": "ESP32 Arduino Core (arduino-cli, FQBN esp32:esp32:esp32)"
+    }
+  },
+  "architecture": {
+    "problem_solved": "Menghilangkan kebuntuan chicken-and-egg pada alur device-claim.js lama: user tidak perlu membaca pairing_code dari layar/stiker ESP32, dan user tidak perlu menyalin/flash ulang api_key ke ESP32 setelah klaim karena ESP32 langsung menerima api_key dari backend lewat HTTPS.",
+    "security_model": [
+      "Token pairing 6 digit angka dibuat oleh user terautentikasi (Bearer JWT) di backend, berlaku hanya 10 menit (600 detik), dan sekali pakai (atomik via used_at IS NULL).",
+      "Tidak ada DEVICE_KEY atau WIFI_SSID hardcoded di firmware (secrets.h dihapus dari firmware produksi).",
+      "API key alat (pf_live_<40-hex>) dikirim sekali langsung dari backend ke ESP32 melalui HTTPS response body dan disimpan di NVS Flash ESP32; database hanya menyimpan hash SHA-256 (devices.api_key_hash).",
+      "Perangkat yang masih dimiliki akun lain (devices.user_id != null && devices.user_id != token.user_id) ditolak HTTP 409 agar alat tidak bisa dibajak sebelum di-unpair."
+    ],
+    "sequence_flow": [
+      "1. User login di dashboard web PawFeeder lalu klik '+ Hubungkan perangkat baru' (atau masuk ConnectDeviceView jika belum punya perangkat).",
+      "2. Frontend memanggil POST /api/device/pair-token -> Backend membuat kode 6 digit unik (berlaku 10 menit, terikat ke user_id) dan mengembalikannya ke browser.",
+      "3. Dashboard menampilkan kode 6 digit (mis. 482 910), countdown 10 menit, dan status 'Menunggu perangkat terhubung...'.",
+      "4. User menyalakan ESP32 baru (otomatis AP mode) atau menekan tahan tombol BOOT (GPIO 0) selama 5 detik hingga LED onboard (GPIO 2) berkedip cepat (150ms).",
+      "5. User menghubungkan WiFi HP/laptop ke hotspot ESP32 'PawFeeder-XXXX' (4 hex terakhir MAC address). Captive portal http://192.168.4.1/ terbuka otomatis.",
+      "6. Di captive portal, user memilih/mengisi SSID WiFi rumah (2.4 GHz), Password WiFi, dan mengetikkan Kode Pairing 6 digit dari dashboard, lalu klik 'Hubungkan'.",
+      "7. ESP32 beralih ke WIFI_AP_STA, menguji koneksi ke WiFi rumah, lalu mengirim POST /api/device/pair { pairing_token, hardware_id } ke backend.",
+      "8. Backend memverifikasi & mengunci token (used_at = now()), membuat atau mengikat baris di tabel devices berdasar hardware_id (MAC), membuat api_key baru, menyimpan api_key_hash, dan mengembalikan { device_id, device_name, api_key } ke ESP32.",
+      "9. ESP32 menyimpan ssid, pass, api_key, dan device_id ke NVS Flash (Preferences), mengirim halaman sukses ke HP, mematikan AP setelah 1.5 detik, lalu mulai loop normal (heartbeat + sinkron jadwal).",
+      "10. Dashboard web mendeteksi baris devices baru via Supabase Realtime (atau polling fallback tiap 3 detik) dan otomatis masuk ke dashboard tanpa user menyalin satu karakter API key pun."
+    ]
+  },
+  "implementation_steps": [
+    {
+      "phase": 1,
+      "id": "database_migration",
+      "title": "Migrasi Database Supabase (hardware_id + tabel pairing_tokens)",
+      "files": [
+        {
+          "path": "database/migrate-reverse-pair.sql",
+          "action": "create",
+          "purpose": "Migrasi non-destruktif untuk menambahkan kolom hardware_id pada tabel devices dan tabel pairing_tokens untuk token 6 digit sementara.",
+          "sql_statements": [
+            "alter table public.devices add column if not exists hardware_id text;",
+            "create unique index if not exists devices_hardware_id_key on public.devices (hardware_id) where hardware_id is not null;",
+            "create table if not exists public.pairing_tokens (token text primary key, user_id uuid not null references public.users (id) on delete cascade, expires_at timestamptz not null, used_at timestamptz, device_id bigint references public.devices (id) on delete set null, created_at timestamptz not null default now());",
+            "create index if not exists pairing_tokens_user_idx on public.pairing_tokens (user_id, created_at desc);",
+            "alter table public.pairing_tokens enable row level security;"
+          ],
+          "notes": [
+            "Jangan buat RLS policy SELECT/INSERT untuk role anon/authenticated pada pairing_tokens agar hanya service_role backend yang bisa membaca dan menulis token.",
+            "Kolom pairing_code lama di devices tetap dibiarkan agar kompatibel mundur dengan unpair_device RPC dan seed.sql."
+          ]
+        },
+        {
+          "path": "database/schema.sql",
+          "action": "modify",
+          "purpose": "Tambahkan kolom hardware_id text unique pada definisi CREATE TABLE public.devices dan tambahkan CREATE TABLE public.pairing_tokens agar fresh DB install ikut mencakup skema baru."
+        }
+      ],
+      "commands": [
+        "Buka Supabase Dashboard -> SQL Editor -> New query -> tempel isi database/migrate-reverse-pair.sql -> klik Run.",
+        "Verifikasi via SQL: select column_name from information_schema.columns where table_name='devices' and column_name='hardware_id';"
+      ]
+    },
+    {
+      "phase": 2,
+      "id": "backend_endpoints",
+      "title": "Tambah Validator & 2 Endpoint Backend Reverse-Claim",
+      "files": [
+        {
+          "path": "backend/http.js",
+          "action": "modify",
+          "exports_to_add": [
+            {
+              "name": "requirePairToken(v, field = 'pairing_token')",
+              "signature": "export function requirePairToken(v, field = 'pairing_token')",
+              "rules": "Trim spasi/tanda hubung (v.replace(/[\\s-]/g, '')), validasi regex /^\\d{6}$/, jika gagal panggil fail(`${field} harus berupa 6 digit angka.`, 400)."
+            },
+            {
+              "name": "requireHardwareId(v, field = 'hardware_id')",
+              "signature": "export function requireHardwareId(v, field = 'hardware_id')",
+              "rules": "Trim + toUpperCase(), validasi regex /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/ (format MAC address ESP32 AA:BB:CC:DD:EE:FF), jika gagal panggil fail(`${field} tidak valid.`, 400)."
+            }
+          ]
+        },
+        {
+          "path": "backend/routes/device-pair-token.js",
+          "action": "create",
+          "http_contract": {
+            "method": "POST",
+            "route": "/api/device/pair-token",
+            "auth": "User Bearer JWT via getCurrentUser(req) dari @/backend/supabase",
+            "request_body": "{}",
+            "response_201": {
+              "token": "482910",
+              "expires_at": "2026-12-01T06:15:00.000Z",
+              "ttl_seconds": 600
+            }
+          },
+          "imports": [
+            "import { randomInt } from 'node:crypto';",
+            "import { getCurrentUser, getServiceClient } from '@/backend/supabase';",
+            "import { handle, json, PG } from '@/backend/http';"
+          ],
+          "implementation_logic": [
+            "1. Ambil user = await getCurrentUser(req) dan db = getServiceClient().",
+            "2. Bersihkan token lama milik user yang belum terpakai / sudah kadaluarsa: delete from pairing_tokens where user_id = user.id and used_at is null.",
+            "3. Loop maksimal 5x untuk generate token = String(randomInt(100000, 1000000)), expires_at = new Date(Date.now() + 10 * 60 * 1000).toISOString().",
+            "4. Insert ke tabel pairing_tokens { token, user_id: user.id, expires_at }. Jika error.code === PG.UNIQUE ulangi loop.",
+            "5. Kembalikan json({ token, expires_at, ttl_seconds: 600 }, 201)."
+          ]
+        },
+        {
+          "path": "app/api/device/pair-token/route.js",
+          "action": "create",
+          "contents": "export { POST } from '@/backend/routes/device-pair-token';"
+        },
+        {
+          "path": "backend/routes/device-pair.js",
+          "action": "create",
+          "http_contract": {
+            "method": "POST",
+            "route": "/api/device/pair",
+            "auth": "Tanpa Bearer user dan tanpa X-Device-Key; autentikasi memakai pairing_token 6 digit sekali pakai yang dicocokkan di server",
+            "request_body": {
+              "pairing_token": "482910",
+              "hardware_id": "A4:CF:12:9B:3E:01",
+              "device_name": "Opsional string max 40 char"
+            },
+            "response_200": {
+              "ok": true,
+              "device_id": 12,
+              "device_name": "PawFeeder 3E01",
+              "api_key": "pf_live_<40_hex_chars>"
+            },
+            "error_codes": {
+              "400": "Token tidak 6 digit atau hardware_id bukan MAC valid",
+              "404": "Kode pairing tidak ditemukan, sudah dipakai, atau sudah kadaluarsa",
+              "409": "Perangkat masih terhubung ke akun lain (harus di-unpair dulu)"
+            }
+          },
+          "imports": [
+            "import { createHash, randomBytes } from 'node:crypto';",
+            "import { getServiceClient } from '@/backend/supabase';",
+            "import { fail, handle, json, readJson, requireHardwareId, requirePairToken } from '@/backend/http';"
+          ],
+          "implementation_logic": [
+            "1. Parse body = await readJson(req); token = requirePairToken(body.pairing_token); hardwareId = requireHardwareId(body.hardware_id).",
+            "2. Cek baris token valid di pairing_tokens: select('token, user_id, expires_at, used_at').eq('token', token).maybeSingle().",
+            "3. Jika tidak ada, used_at != null, atau new Date(row.expires_at).getTime() <= Date.now() -> fail('Kode pairing tidak valid atau sudah kadaluarsa.', 404).",
+            "4. Cek apakah devices dengan hardware_id tersebut sudah ada: select('id, name, user_id').eq('hardware_id', hardwareId).maybeSingle().",
+            "5. Jika device sudah ada DAN device.user_id !== null && device.user_id !== row.user_id -> fail('Perangkat masih terhubung ke akun lain. Lepaskan pairing terlebih dahulu.', 409).",
+            "6. Kunci token secara atomik sebelum menulis devices: update pairing_tokens set used_at = nowIso where token = token and used_at is null and expires_at > nowIso select('token').maybeSingle(). Jika null (race condition) -> fail('Kode pairing sudah digunakan.', 404).",
+            "7. Buat kredensial baru: newApiKey = 'pf_live_' + randomBytes(20).toString('hex'); newHash = createHash('sha256').update(newApiKey).digest('hex'); newPairingCode = 'FEED-' + randomBytes(4).toString('hex').toUpperCase().",
+            "8. Jika device sudah ada: update devices { user_id: row.user_id, api_key_hash: newHash, pairing_code: newPairingCode, paired_at: nowIso, last_seen_at: nowIso } eq('id', device.id).",
+            "9. Jika device belum ada: defaultName = 'PawFeeder ' + hardwareId.slice(-5).replace(':', ''); insert devices { user_id: row.user_id, name: defaultName, hardware_id: hardwareId, api_key_hash: newHash, pairing_code: newPairingCode, hopper_capacity_g: 1000, paired_at: nowIso, last_seen_at: nowIso } select('id, name').single().",
+            "10. Catat device_id ke pairing_tokens: update pairing_tokens set device_id = finalDevice.id eq('token', token).",
+            "11. Kembalikan json({ ok: true, device_id: finalDevice.id, device_name: finalDevice.name, api_key: newApiKey }, 200)."
+          ],
+          "pet_creation_note": "Jika ingin perilaku blank card saat pertama pair (user wajib buat profil pet manual di /pet), JANGAN auto-insert baris pets di langkah 9. Jika ingin langsung ada pet default, insert { device_id: finalDevice.id, name: 'Pet' }."
+        },
+        {
+          "path": "app/api/device/pair/route.js",
+          "action": "create",
+          "contents": "export { POST } from '@/backend/routes/device-pair';"
+        }
+      ],
+      "verification_commands": [
+        "PowerShell test pair-token (ganti ACCESS_TOKEN dari session browser): Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/device/pair-token -Headers @{ Authorization = 'Bearer <ACCESS_TOKEN>' }",
+        "PowerShell test ESP32 pair: Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/device/pair -ContentType 'application/json' -Body '{\"pairing_token\":\"482910\",\"hardware_id\":\"AA:BB:CC:DD:EE:FF\"}'",
+        "PowerShell test heartbeat pakai api_key hasil response: Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/device/readings -Headers @{ 'X-Device-Key' = '<API_KEY>' } -ContentType 'application/json' -Body '{}'"
+      ]
+    },
+    {
+      "phase": 3,
+      "id": "frontend_pairing_ui",
+      "title": "Perbarui API Adapter & UI Pairing Dashboard (6-Digit Token + Auto-Detect)",
+      "files": [
+        {
+          "path": "frontend/data/api-supabase.js",
+          "action": "modify",
+          "exports_to_add": [
+            "export const createPairToken = () => call('POST', '/api/device/pair-token', {});"
+          ]
+        },
+        {
+          "path": "frontend/data/api-mock.js",
+          "action": "modify",
+          "exports_to_add": [
+            "export async function createPairToken() { const token = String(Math.floor(100000 + Math.random() * 900000)); return { token, expires_at: new Date(Date.now() + 600000).toISOString(), ttl_seconds: 600 }; }"
+          ]
+        },
+        {
+          "path": "frontend/data/api.js",
+          "action": "modify",
+          "exports_to_add": [
+            "export const createPairToken = (...a) => impl.createPairToken(...a);"
+          ]
+        },
+        {
+          "path": "frontend/components/views/ConnectDeviceView.js",
+          "action": "modify",
+          "purpose": "Ganti form ketik kode manual menjadi layar Reverse-Claim otomatis saat user belum punya perangkat.",
+          "ui_elements_and_state": [
+            "State: pairInfo ({ token, expires_at }), secondsLeft (countdown tiap 1 detik via setInterval), loading, error.",
+            "Effect 1 (mount): panggil createPairToken() untuk menampilkan kode 6 digit besar berformat '482 910' (.pair-code-box.num) + tombol Salin kode + tombol Buat kode baru saat kadaluarsa.",
+            "Effect 2 (auto-detect): setiap 3000ms (atau saat subscribe() dari useApp memicu event devices), panggil getSession(); begitu session.devices.length > 0 langsung panggil onConnected() dan tampilkan toast 'Perangkat berhasil terhubung'.",
+            "Tampilkan 3 langkah ringkas di bawah kode: (1) Nyalakan alat atau tahan tombol BOOT 5 detik sampai lampu berkedip cepat, (2) Sambungkan WiFi ke PawFeeder-XXXX lalu buka 192.168.4.1, (3) Pilih WiFi rumah & masukkan kode 6 digit di atas.",
+            "Hilangkan tampilan api_key dan tombol salin api_key sepenuhnya karena ESP32 sudah menerimanya otomatis."
+          ]
+        },
+        {
+          "path": "frontend/components/views/DeviceView.js",
+          "action": "modify",
+          "target_component": "ClaimModal",
+          "purpose": "Ganti ClaimModal agar menggunakan alur kode 6 digit + countdown 10 menit + auto-detect perangkat baru (mendeteksi devices.length bertambah dari initialCount).",
+          "ui_elements_and_state": [
+            "Terima prop existingCount={devices.length} dari DeviceView (ambil devices dari useApp()).",
+            "Gunakan class .confirm-dialog yang sudah seragam dengan Base Mist + Theme Cyan + Radius Small.",
+            "Saat polling getSession() atau Realtime mendeteksi devices.length > existingCount -> tampilkan status sukses lalu panggil onDone()."
+          ]
+        },
+        {
+          "path": "app/globals.css",
+          "action": "modify",
+          "css_classes_to_add": [
+            ".pair-code-box { font-size: 32px; font-weight: 800; letter-spacing: 0.18em; text-align: center; padding: 14px 16px; border-radius: var(--radius); background: var(--muted); border: 1px solid var(--border); color: var(--foreground); }",
+            ".pair-steps { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted-foreground); }",
+            ".pair-wait { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sidebar-primary); margin-top: 12px; }"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": 4,
+      "id": "firmware_unified",
+      "title": "Gabungkan Firmware ESP32 Produksi (Captive Portal + Reverse-Claim + NVS + BOOT Reset + Heartbeat)",
+      "files": [
+        {
+          "path": "firmware/pawfeeder/pawfeeder.ino",
+          "action": "create",
+          "purpose": "Satu sketch terpadu menggantikan provision.cpp + net_test.cpp (+ integrasi sensor dari demo.cpp). Folder dan file bernama sama (pawfeeder/pawfeeder.ino) agar langsung kompatibel dengan arduino-cli."
+        }
+      ],
+      "required_libraries_and_classes": {
+        "arduino_esp32_core_builtin": [
+          "WiFi.h (WiFiClass — WIFI_STA, WIFI_AP, WIFI_AP_STA, WiFi.macAddress(), WiFi.scanNetworks())",
+          "WiFiClient.h & WiFiClientSecure.h (HTTPS ke backend Next.js/Vercel)",
+          "HTTPClient.h (GET /api/device/schedules, POST /api/device/pair, POST /api/device/readings)",
+          "WebServer.h (HTTP server port 80 untuk Captive Portal 192.168.4.1)",
+          "DNSServer.h (DNS wildcard port 53 — WAJIB panggil dnsServer.processNextRequest() di loop())",
+          "Preferences.h (NVS Flash persistence: namespace 'pawfeeder' dan 'calib')"
+        ],
+        "external_libraries": [
+          "RTClib (RTC_DS3231 — Adafruit RTClib)",
+          "HX711 (HX711 — Rob Tillaart / Bogde)",
+          "ArduinoJson (JsonDocument, serializeJson, deserializeJson — Benoit Blanchon v7)"
+        ]
+      },
+      "hardware_pinout": {
+        "BOOT_BTN_PIN": "0 (INPUT_PULLUP, active LOW, tahan >= 5000ms untuk factory reset & masuk AP pairing)",
+        "STATUS_LED_PIN": "2 (OUTPUT, LED onboard ESP32 DevKit)",
+        "TRIG_PIN": "5 (HC-SR04 Ultrasonic Trigger)",
+        "ECHO_PIN": "18 (HC-SR04 Ultrasonic Echo)",
+        "I2C_SDA": "21 (DS3231 RTC)",
+        "I2C_SCL": "22 (DS3231 RTC)",
+        "HX_DT": "25 (HX711 Load Cell Data)",
+        "HX_SCK": "26 (HX711 Load Cell Clock)"
+      },
+      "nvs_storage_schema": {
+        "namespace_pawfeeder": {
+          "ssid": "String — SSID WiFi rumah 2.4 GHz",
+          "pass": "String — Password WiFi rumah",
+          "api_key": "String — API key 'pf_live_...' hasil POST /api/device/pair",
+          "api_url": "String — Base URL server (default compile-time DEFAULT_API_BASE_URL, mis. 'https://pawfeeder.domainmu.com' atau 'http://192.168.1.10:3000')",
+          "device_id": "int32 — ID perangkat dari backend"
+        },
+        "namespace_calib": {
+          "offset": "long — HX711 tare offset",
+          "scale": "float — HX711 calibration factor"
+        }
+      },
+      "firmware_modules_and_functions": [
+        {
+          "function": "String getHardwareId()",
+          "detail": "Mengembalikan WiFi.macAddress() dalam huruf besar format AA:BB:CC:DD:EE:FF."
+        },
+        {
+          "function": "String getApSsid()",
+          "detail": "Mengambil 4 karakter hex terakhir MAC (tanpa titik dua) -> 'PawFeeder-' + suffix4 (mis. 'PawFeeder-3E01')."
+        },
+        {
+          "function": "bool loadConfig() / bool saveConfig(...) / void clearPairingConfig()",
+          "detail": "Baca/tulis ssid, pass, api_key, api_url, device_id pada Preferences namespace 'pawfeeder'. clearPairingConfig() menghapus api_key, ssid, pass lalu reboot atau panggil enterProvisioningMode()."
+        },
+        {
+          "function": "void updateStatusLed()",
+          "detail": "Non-blocking millis() blinker di GPIO 2: AP_MODE = kedip cepat 150ms; CONNECTING = kedip 400ms; ONLINE_PAIRED = nyala solid HIGH; OFFLINE_RETRY = kedip lambat 1500ms."
+        },
+        {
+          "function": "void checkBootButton()",
+          "detail": "Dipanggil di setiap iterasi loop(). Jika digitalRead(BOOT_BTN_PIN) == LOW terus menerus >= 5000ms -> log Serial 'BOOT held 5s -> entering pairing mode' -> clearPairingConfig() -> enterProvisioningMode()."
+        },
+        {
+          "function": "void enterProvisioningMode()",
+          "detail": "Set apMode = true, WiFi.mode(WIFI_AP), WiFi.softAP(getApSsid().c_str()), dnsServer.start(53, '*', WiFi.softAPIP()). Daftarkan route: GET '/' (portal HTML dengan dropdown SSID dari WiFi.scanNetworks(), input password, input 6-digit pairing_token), GET '/scan' (JSON daftar WiFi), POST '/' (portalPairPost), dan onNotFound (redirect 302 ke 'http://192.168.4.1/')."
+        },
+        {
+          "function": "void portalPairPost()",
+          "detail": "1) Baca argumen ssid, pass, token (6 digit), optional api_url. 2) Validasi panjang ssid (1..32), pass (8..64 atau kosong untuk open WiFi), token (6 digit angka). 3) Panggil connectSta(ssid, pass, 15000, true) dengan keepAp=true (WIFI_AP_STA). Jika gagal -> HTTP 502 tampilkan error di portal. 4) Panggil bool claimToBackend(apiUrl, token, getHardwareId(), outApiKey, outDeviceId, outErr) -> kirim POST <apiUrl>/api/device/pair dengan JSON {\"pairing_token\":token,\"hardware_id\":mac}. 5) Jika backend mengembalikan HTTP 200 & JSON valid -> parse api_key dan device_id -> saveConfig(...) -> kirim HTML sukses 'Berhasil Terhubung!' -> set exitAt = millis() + 1500. Jika 404/409/500 -> tampilkan pesan error dari backend ke layar HP user tanpa menyimpan ke NVS."
+        },
+        {
+          "function": "void setup()",
+          "detail": "Init Serial(115200), pinMode(BOOT_BTN_PIN, INPUT_PULLUP), pinMode(STATUS_LED_PIN, OUTPUT), Wire/RTC, HX711. Panggil loadConfig(). JIKA savedSSID.length() > 0 && savedApiKey.length() > 0 -> langsung mode WIFI_STA (connectSta + syncFromNtp + fetchSchedules). HANYA masuk enterProvisioningMode() jika belum pernah pair (NVS kosong)."
+        },
+        {
+          "function": "void loop()",
+          "detail": "1) Panggil checkBootButton() dan updateStatusLed(). 2) Jika apMode == true -> WAJIB panggil dnsServer.processNextRequest(); server.handleClient(); cek exitAt -> exitProvisioningMode(); return. 3) Mode normal: cek WiFi reconnect tiap 30 detik; setiap HEARTBEAT_MS (30000ms) kirim POST /api/device/readings dengan X-Device-Key = savedApiKey. 4) Unpair recovery: jika server balas HTTP 401 sebanyak 3x berturut-turut -> anggap perangkat telah di-unpair dari dashboard -> clearPairingConfig() -> enterProvisioningMode()."
+        }
+      ],
+      "build_and_flash_commands": [
+        "1. Install core ESP32 (sekali saja): arduino-cli core update-index && arduino-cli core install esp32:esp32",
+        "2. Install library yang dipakai: arduino-cli lib install \"RTClib\" \"HX711\" \"ArduinoJson\"",
+        "3. Cek port COM ESP32 saat dicolok USB: arduino-cli board list",
+        "4. Compile firmware: arduino-cli compile --fqbn esp32:esp32:esp32 firmware/pawfeeder",
+        "5. Upload ke ESP32 (ganti COM3 sesuai hasil board list): arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32 firmware/pawfeeder",
+        "6. Monitor log Serial untuk verifikasi: arduino-cli monitor -p COM3 -c baudrate=115200"
+      ]
+    },
+    {
+      "phase": 5,
+      "id": "end_to_end_verification",
+      "title": "Daftar Pengujian End-to-End Wajib",
+      "test_cases": [
+        {
+          "id": "TC-01",
+          "scenario": "Happy Path First-Time Pairing",
+          "expected": "Dashboard buat kode 6 digit -> ESP32 AP PawFeeder-XXXX -> input WiFi + kode di 192.168.4.1 -> backend balas 200 + api_key -> ESP32 simpan NVS & mulai heartbeat -> dashboard otomatis menampilkan perangkat berstatus Terhubung (titik hijau) tanpa copy-paste key."
+        },
+        {
+          "id": "TC-02",
+          "scenario": "Password WiFi Salah di Portal",
+          "expected": "ESP32 tetap di AP mode, menampilkan error koneksi WiFi di 192.168.4.1, NVS tidak ditulis, dan token 6 digit di backend belum terpakai sehingga user bisa langsung coba lagi."
+        },
+        {
+          "id": "TC-03",
+          "scenario": "Kode 6 Digit Salah atau Kadaluarsa (>10 menit)",
+          "expected": "Backend balas HTTP 404, ESP32 menampilkan pesan error token di halaman portal 192.168.4.1, NVS tidak disimpan."
+        },
+        {
+          "id": "TC-04",
+          "scenario": "Power Cycle / Mati Lampu Setelah Paired",
+          "expected": "ESP32 langsung konek ke WiFi tersimpan (WIFI_STA) dalam <10 detik tanpa membuka AP mode 5 menit, LED nyala solid, heartbeat lanjut normal."
+        },
+        {
+          "id": "TC-05",
+          "scenario": "Ganti WiFi / Re-Pair via Tombol Fisik BOOT",
+          "expected": "Tahan tombol BOOT (GPIO 0) 5 detik -> NVS terhapus -> LED kedip cepat -> hotspot PawFeeder-XXXX muncul kembali dan siap menerima WiFi + kode 6 digit baru."
+        },
+        {
+          "id": "TC-06",
+          "scenario": "Unpair dari Dashboard Web",
+          "expected": "User klik Lepaskan pairing di /perangkat -> api_key_hash lama di-rotate di DB -> ESP32 menerima HTTP 401 (3x) -> otomatis hapus api_key di NVS dan masuk mode AP pairing (LED kedip cepat)."
+        }
+      ]
+    }
+  ],
+  "usage_guide": {
+    "title": "Panduan Penggunaan Sistem Pairing PawFeeder (Untuk End-User)",
+    "led_indicator_legend": [
+      {
+        "pattern": "Berkedip cepat (tiap 0.15 detik)",
+        "meaning": "Mode Pairing aktif — hotspot WiFi 'PawFeeder-XXXX' sedang menyala dan menunggu setup di 192.168.4.1."
+      },
+      {
+        "pattern": "Berkedip sedang (tiap 0.4 detik)",
+        "meaning": "Sedang mencoba menghubungkan ke WiFi rumah atau mendaftarkan perangkat ke server PawFeeder."
+      },
+      {
+        "pattern": "Menyala diam (solid)",
+        "meaning": "Normal — perangkat terhubung ke WiFi rumah dan aktif berkomunikasi dengan dashboard."
+      },
+      {
+        "pattern": "Berkedip lambat (tiap 1.5 detik)",
+        "meaning": "WiFi rumah terputus — perangkat sedang mencoba tersambung ulang otomatis setiap 30 detik (jadwal lokal di RTC tetap berjalan)."
+      }
+    ],
+    "scenarios": [
+      {
+        "scenario": "1. Memasangkan PawFeeder Pertama Kali (Perangkat Baru)",
+        "steps": [
+          "Langkah 1: Colokkan adaptor daya PawFeeder. Karena perangkat masih kosong, LED biru di board akan langsung berkedip cepat menandakan Mode Pairing aktif.",
+          "Langkah 2: Buka dashboard web PawFeeder di HP atau laptop, lalu masuk (login) dengan akun Anda.",
+          "Langkah 3: Pada layar 'Hubungkan perangkat' (atau klik '+ Hubungkan perangkat baru' di menu Perangkat), catat atau salin Kode Pairing 6 digit yang muncul (misalnya: 482 910). Kode berlaku selama 10 menit.",
+          "Langkah 4: Buka pengaturan WiFi di HP/laptop Anda, lalu sambungkan ke jaringan WiFi bernama 'PawFeeder-XXXX' (tanpa password). Jika HP menampilkan peringatan 'Tidak ada internet', pilih 'Tetap terhubung'.",
+          "Langkah 5: Halaman setup PawFeeder akan muncul otomatis (Captive Portal). Jika tidak muncul otomatis, buka browser dan ketik alamat: http://192.168.4.1/",
+          "Langkah 6: Pilih nama WiFi rumah Anda (pastikan jaringan 2.4 GHz, bukan 5 GHz), masukkan Password WiFi rumah, lalu masukkan Kode Pairing 6 digit dari Langkah 3.",
+          "Langkah 7: Tekan tombol 'Hubungkan' dan tunggu 5–15 detik. Jika berhasil, layar portal menampilkan 'Berhasil Terhubung!', hotspot PawFeeder-XXXX otomatis mati, dan LED perangkat menyala diam (solid).",
+          "Langkah 8: Sambungkan kembali HP/laptop ke WiFi rumah (atau data seluler). Kembali ke tab dashboard PawFeeder — perangkat baru Anda akan langsung muncul otomatis dengan status Terhubung (titik hijau)."
+        ]
+      },
+      {
+        "scenario": "2. Menambahkan Perangkat PawFeeder Kedua / Lebih",
+        "steps": [
+          "Langkah 1: Buka menu 'Perangkat' di dashboard PawFeeder, lalu klik tombol '+ Hubungkan perangkat baru'.",
+          "Langkah 2: Kode Pairing 6 digit baru akan muncul otomatis.",
+          "Langkah 3: Nyalakan PawFeeder kedua, sambungkan WiFi HP ke hotspot 'PawFeeder-YYYY' (4 karakter akhirnya berbeda dari perangkat pertama), lalu masukkan WiFi rumah + kode 6 digit baru di http://192.168.4.1/.",
+          "Langkah 4: Perangkat kedua akan langsung terdaftar otomatis di akun Anda. Selanjutnya buka menu 'Profil Pet' -> '+ Tambah profil baru' untuk memasangkan profil pet ke perangkat kedua tersebut."
+        ]
+      },
+      {
+        "scenario": "3. Mengganti WiFi Rumah atau Memindahkan Perangkat ke Router Baru",
+        "steps": [
+          "Langkah 1: Tekan dan tahan tombol fisik BOOT pada ESP32 selama 5 detik penuh sampai LED biru mulai berkedip cepat, lalu lepaskan.",
+          "Langkah 2: Buka dashboard PawFeeder -> menu 'Perangkat' -> klik '+ Hubungkan perangkat baru' untuk mendapatkan kode 6 digit baru.",
+          "Langkah 3: Sambungkan WiFi HP ke 'PawFeeder-XXXX', buka http://192.168.4.1/, masukkan SSID & password WiFi baru beserta kode 6 digit tersebut, lalu tekan 'Hubungkan'.",
+          "Langkah 4: Karena MAC address (hardware_id) perangkat sama dan akunnya sama, backend otomatis memperbarui koneksi perangkat lama Anda tanpa menghapus riwayat makan maupun profil pet."
+        ]
+      },
+      {
+        "scenario": "4. Memindahkan Perangkat ke Akun Orang Lain (Unpair & Re-Pair)",
+        "steps": [
+          "Langkah 1: Pemilik lama wajib membuka menu 'Perangkat' -> buka detail perangkat -> klik 'Lepaskan pairing' -> konfirmasi 'Ya, lepaskan'.",
+          "Langkah 2: Dalam maksimal 90 detik (atau langsung jika tombol BOOT ditahan 5 detik), perangkat akan menerima penolakan autentikasi (HTTP 401), menghapus kredensial lama dari memori flash, dan otomatis masuk Mode Pairing (LED berkedip cepat).",
+          "Langkah 3: Pemilik baru login ke akun PawFeeder miliknya, ambil kode 6 digit baru, lalu hubungkan lewat 'PawFeeder-XXXX' di http://192.168.4.1/."
+        ]
+      }
+    ],
+    "troubleshooting": [
+      {
+        "issue": "Halaman 192.168.4.1 tidak terbuka otomatis saat konek ke PawFeeder-XXXX",
+        "cause": "Beberapa HP Android/iOS menunda popup captive portal atau memaksa jalur lewat data seluler.",
+        "resolution": "Matikan Data Seluler sementara, buka browser (Chrome/Safari), lalu ketik manual http://192.168.4.1/ (pakai http://, bukan https://)."
+      },
+      {
+        "issue": "Muncul pesan gagal konek ke WiFi rumah di portal",
+        "cause": "Password WiFi salah atau router hanya memancarkan frekuensi 5 GHz.",
+        "resolution": "Pastikan memilih SSID 2.4 GHz (ESP32 standar tidak mendukung 5 GHz) dan periksa kembali huruf besar/kecil password WiFi."
+      },
+      {
+        "issue": "Muncul pesan 'Kode pairing tidak valid atau sudah kadaluarsa'",
+        "cause": "Kode 6 digit salah ketik, sudah lebih dari 10 menit, atau sudah pernah dipakai.",
+        "resolution": "Klik 'Buat kode baru' di dashboard PawFeeder lalu masukkan kode 6 digit terbaru di portal 192.168.4.1."
+      },
+      {
+        "issue": "Muncul pesan 'Perangkat masih terhubung ke akun lain' (HTTP 409)",
+        "cause": "Perangkat belum dilepas dari akun pemilik sebelumnya.",
+        "resolution": "Minta pemilik sebelumnya klik 'Lepaskan pairing' di menu Perangkat pada dashboard."
+      },
+      {
+        "issue": "Saat uji lokal (localhost:3000), ESP32 tidak bisa menghubungi server",
+        "cause": "ESP32 tidak bisa mengakses 'localhost' (itu menunjuk ke ESP32 sendiri).",
+        "resolution": "Gunakan IP LAN komputer (mis. http://192.168.1.15:3000) dengan Next.js dijalankan pada 0.0.0.0 (`npx next dev -H 0.0.0.0`), pastikan firewall Windows mengizinkan port 3000, atau deploy backend ke Vercel/HTTPS publik."
+      }
+    ]
+  }
+}

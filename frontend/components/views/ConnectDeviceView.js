@@ -43,7 +43,7 @@ export function PairingFlow({ existingCount = 0, onConnected, onCancel }) {
 
   useEffect(() => {
     if (done) return;
-    const t = setInterval(async () => {
+    const check = async () => {
       try {
         const session = await getSession();
         if (session && session.devices && session.devices.length > existingCount) {
@@ -52,8 +52,12 @@ export function PairingFlow({ existingCount = 0, onConnected, onCancel }) {
           onConnected();
         }
       } catch { /* coba lagi siklus berikutnya */ }
-    }, 3000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(check, 3000);
+    // tab background di-throttle browser; cek ulang saat tab kembali visible
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [done, existingCount, onConnected, toast, en]);
 
   const token = pairInfo && pairInfo.token ? pairInfo.token.replace(/(\d{3})(\d{3})/, '$1 $2') : '';

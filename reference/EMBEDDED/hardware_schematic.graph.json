@@ -1,0 +1,169 @@
+{
+  "meta": {
+    "title": "Hardware Schematic",
+    "source_slide": 7,
+    "graph_type": "netlist (bipartite: component pins <-> nets)",
+    "how_to_read": "Setiap net adalah satu node listrik. Semua pin dalam array 'connects' saling terhubung secara elektrik. Format pin: 'RefDes.pin_number(pin_name)'. Net bernama sama (net label) = terhubung walau tidak digambar garis.",
+    "language": "id"
+  },
+  "components": [
+    {
+      "id": "U4",
+      "type": "mcu_devkit",
+      "part": "ESP32-DEVKITC-V2",
+      "role": "mikrokontroler utama",
+      "pins": {
+        "1": "3V3", "2": "EN", "3": "SP", "4": "SN", "5": "G34", "6": "G35", "7": "G32", "8": "G33",
+        "9": "G25", "10": "G26", "11": "G27", "12": "G14", "13": "G12", "14": "GND", "15": "G13",
+        "16": "SD2", "17": "SD3", "18": "GND", "19": "5V",
+        "20": "GND", "21": "G23", "22": "G22", "23": "TXD", "24": "RXD", "25": "G21", "26": "GND",
+        "27": "G19", "28": "G18", "29": "G5", "30": "G17", "31": "G16", "32": "G4", "33": "G0",
+        "34": "G2", "35": "G15", "36": "SD1", "37": "SD0", "38": "CLK"
+      },
+      "pins_used": ["1", "9", "10", "14", "15", "18", "19", "20", "22", "25", "26", "28", "29"],
+      "pins_unused": "semua pin lain (abu-abu di gambar)"
+    },
+    {
+      "id": "U3",
+      "type": "power_source",
+      "part": "USB-BREAKOUT",
+      "role": "suplai 5V dari USB",
+      "pins": {"1": "VBUS", "2": "D-", "3": "D+", "4": "GND"},
+      "no_connect": ["2", "3"]
+    },
+    {
+      "id": "J1",
+      "type": "sensor",
+      "part": "HC-SR04",
+      "role": "sensor ultrasonik level hopper",
+      "pins": {"1": "VCC", "2": "TRIG", "3": "ECHO", "4": "GND"}
+    },
+    {
+      "id": "R1",
+      "type": "resistor",
+      "value": "1kΩ",
+      "role": "atas pembagi tegangan ECHO (5V -> 3.3V)",
+      "pins": {"1": "top", "2": "bottom"}
+    },
+    {
+      "id": "R2",
+      "type": "resistor",
+      "value": "2kΩ",
+      "role": "bawah pembagi tegangan ECHO",
+      "pins": {"1": "top", "2": "bottom"}
+    },
+    {
+      "id": "U2",
+      "type": "adc_module",
+      "part": "HX711",
+      "role": "ADC 24-bit untuk load cell",
+      "pins": {"1": "E+", "2": "E-", "3": "A-", "4": "A+", "5": "B-", "6": "B+", "7": "GND", "8": "DAT", "9": "CLK", "10": "VCC"},
+      "no_connect": ["5", "6"]
+    },
+    {
+      "id": "P1",
+      "type": "sensor",
+      "part": "Load cell",
+      "role": "sensor berat",
+      "pins": {"1": "E+", "2": "E-", "3": "A-", "4": "A+", "5": "S"},
+      "no_connect": ["5"]
+    },
+    {
+      "id": "U5",
+      "type": "rtc_module",
+      "part": "DS3231",
+      "role": "real-time clock (I2C)",
+      "pins": {"1": "VCC", "2": "GND", "3": "SDA", "4": "SCL"}
+    },
+    {
+      "id": "J2",
+      "type": "actuator",
+      "part": "Servo MG996R",
+      "role": "dispenser pakan",
+      "pins": {"1": "GND", "2": "V+", "3": "SIG"}
+    },
+    {
+      "id": "C1",
+      "type": "capacitor_polarized",
+      "value": "1000µF 16V",
+      "note": "elektrolit, dekat servo (decoupling/buffer rail servo)",
+      "pins": {"+": "positive", "-": "negative"}
+    }
+  ],
+  "nets": [
+    {
+      "name": "+5V",
+      "type": "power",
+      "connects": ["U3.1(VBUS)", "U4.19(5V)", "J1.1(VCC)", "J2.2(V+)", "C1.+"]
+    },
+    {
+      "name": "3V3",
+      "type": "power",
+      "connects": ["U4.1(3V3)", "U2.10(VCC)", "U5.1(VCC)"]
+    },
+    {
+      "name": "GND",
+      "type": "ground",
+      "connects": [
+        "U3.4(GND)", "U4.14(GND)", "U4.18(GND)", "U4.20(GND)", "U4.26(GND)",
+        "J1.4(GND)", "R2.bottom", "U2.7(GND)", "U5.2(GND)", "J2.1(GND)", "C1.-"
+      ]
+    },
+    {"name": "TRIG", "type": "signal", "direction": "ESP32 -> HC-SR04", "connects": ["U4.29(G5)", "J1.2(TRIG)"]},
+    {
+      "name": "ECHO_5V_raw",
+      "type": "signal",
+      "direction": "HC-SR04 -> divider",
+      "note": "level 5V, belum aman untuk ESP32",
+      "connects": ["J1.3(ECHO)", "R1.top"]
+    },
+    {
+      "name": "ECHO_3V3",
+      "type": "signal",
+      "direction": "divider -> ESP32",
+      "note": "titik tengah pembagi tegangan R1/R2, ~3.33V",
+      "connects": ["R1.bottom", "R2.top", "U4.28(G18)"]
+    },
+    {"name": "HX_SCK", "type": "signal", "direction": "ESP32 -> HX711", "connects": ["U4.10(G26)", "U2.9(CLK)"]},
+    {"name": "HX_DT", "type": "signal", "direction": "HX711 -> ESP32", "connects": ["U4.9(G25)", "U2.8(DAT)"]},
+    {"name": "E+", "type": "analog", "connects": ["U2.1(E+)", "P1.1(E+)"]},
+    {"name": "E-", "type": "analog", "connects": ["U2.2(E-)", "P1.2(E-)"]},
+    {"name": "A-", "type": "analog", "connects": ["U2.3(A-)", "P1.3(A-)"]},
+    {"name": "A+", "type": "analog", "connects": ["U2.4(A+)", "P1.4(A+)"]},
+    {"name": "SDA", "type": "i2c", "connects": ["U4.25(G21)", "U5.3(SDA)"]},
+    {"name": "SCL", "type": "i2c", "connects": ["U4.22(G22)", "U5.4(SCL)"]},
+    {"name": "SERVO", "type": "signal", "direction": "ESP32 -> servo", "connects": ["U4.15(G13)", "J2.3(SIG)"]}
+  ],
+  "edges_component_level": [
+    {"from": "U3", "to": "U4", "via": "+5V", "kind": "power"},
+    {"from": "U3", "to": "J1", "via": "+5V", "kind": "power"},
+    {"from": "U3", "to": "J2", "via": "+5V", "kind": "power"},
+    {"from": "U4", "to": "U2", "via": "3V3", "kind": "power"},
+    {"from": "U4", "to": "U5", "via": "3V3", "kind": "power"},
+    {"from": "U4", "to": "J1", "via": "TRIG (G5)", "kind": "signal"},
+    {"from": "J1", "to": "U4", "via": "ECHO -> R1/R2 -> ECHO_3V3 (G18)", "kind": "signal"},
+    {"from": "U4", "to": "U2", "via": "HX_SCK (G26)", "kind": "signal"},
+    {"from": "U2", "to": "U4", "via": "HX_DT (G25)", "kind": "signal"},
+    {"from": "U2", "to": "P1", "via": "E+, E-, A-, A+", "kind": "analog"},
+    {"from": "U4", "to": "U5", "via": "I2C SDA (G21) / SCL (G22)", "kind": "bus"},
+    {"from": "U4", "to": "J2", "via": "SERVO (G13)", "kind": "signal"}
+  ],
+  "pin_map_esp32": {
+    "G5": "TRIG",
+    "G13": "SERVO",
+    "G18": "ECHO_3V3",
+    "G21": "SDA",
+    "G22": "SCL",
+    "G25": "HX_DT",
+    "G26": "HX_SCK"
+  },
+  "derived_facts": [
+    "Pembagi tegangan ECHO: Vout = 5V * R2/(R1+R2) = 5 * 2k/3k ≈ 3.33V",
+    "Level logic perangkat: HC-SR04 dan servo 5V; HX711, DS3231, ESP32 GPIO 3.3V",
+    "Semua suplai 5V (ESP32, HC-SR04, servo) berasal dari satu sumber: USB breakout VBUS"
+  ],
+  "uncertainties": [
+    "Nomor pin P1 (load cell) dibaca dari gambar; urutan E+/E-/A-/A+ mengikuti label net di slide",
+    "Pin 5 'S' pada P1 dan pin B+/B- pada HX711 ditandai silang (no-connect) di gambar"
+  ]
+}

@@ -349,12 +349,11 @@ String portalHtml() {
 
 String successHtml(const String& name) {
   return "<!DOCTYPE html><html lang='id'><head><meta charset='utf-8'>"
-         "<meta http-equiv='refresh' content='2'>"
          "<title>PawFeeder Terhubung</title>"
          "<style>body{font-family:system-ui;background:#f5f7fa;padding:24px;max-width:420px;margin:auto;color:#1a1a1a;text-align:center;padding-top:48px}"
          "h1{color:#15803d;font-size:24px}</style></head><body>"
          "<h1>Berhasil Terhubung!</h1>"
-         "<p>Perangkat '" + htmlEscape(name) + "' terhubung. Portal akan otomatis berakhir — HP bisa kembali ke WiFi rumah.</p>"
+         "<p>Perangkat '" + htmlEscape(name) + "' terhubung. Kamu boleh menutup halaman ini — portal otomatis berakhir.</p>"
          "</body></html>";
 }
 

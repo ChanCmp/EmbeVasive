@@ -4,7 +4,7 @@ import Icon from '@/frontend/components/Icon';
 import { useData } from '@/frontend/components/hooks';
 import { Loading, LoadError } from '@/frontend/components/ui';
 import { useApp } from '@/frontend/components/AppShell';
-import { getBaseline, getFeedings, getPet } from '@/frontend/data/api';
+import { getBaseline, getFeedings } from '@/frontend/data/api';
 import { fmtDate, fmtNum, fmtTime } from '@/frontend/utils/format';
 import { sevLabel } from '@/frontend/utils/i18n';
 
@@ -18,16 +18,7 @@ export default function HistoryView() {
     const [feedings, baseline, petList] = await Promise.all([
       getFeedings(deviceId, { days: 21 }),
       getBaseline(deviceId),
-      Promise.all(
-        devices.map(async (d) => {
-          try {
-            const p = await getPet(d.id);
-            return p && p.name && p.name.trim() ? { deviceId: d.id, name: p.name.trim(), deviceName: d.name } : null;
-          } catch {
-            return null;
-          }
-        })
-      ),
+      devices.map((d) => (d.pet_name && d.pet_name.trim() ? { deviceId: d.id, name: d.pet_name.trim(), deviceName: d.name } : null)),
     ]);
     return { feedings, baseline, pets: petList.filter(Boolean) };
   }, [deviceId, days, devices.length]);

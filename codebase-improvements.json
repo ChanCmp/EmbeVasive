@@ -1,0 +1,115 @@
+{
+  "meta": {
+    "document": "PawFeeder Codebase Audit & Improvement List",
+    "source": "Hasil analisa langsung terhadap backend/, firmware/, dan frontend/ (tanpa penambahan atau pengurangan)",
+    "target_workspace": "E:\\LLM\\OMP\\projects\\pervasiv",
+    "total_items": 10
+  },
+  "improvements": [
+    {
+      "id": "FW-01",
+      "layer": "firmware",
+      "files": [
+        "firmware/provision/provision.cpp",
+        "firmware/demo/demo.cpp",
+        "firmware/hardware/hardware.cpp",
+        "firmware/net-test/net_test.cpp"
+      ],
+      "issue": "Firmware masih terpecah menjadi 4 sketch terpisah yang belum disatukan.",
+      "improvement": "Gabungkan provision.cpp, net_test.cpp, dan logika sensor demo.cpp/hardware.cpp menjadi satu firmware produksi terpadu."
+    },
+    {
+      "id": "FW-02",
+      "layer": "firmware",
+      "files": [
+        "firmware/provision/provision.cpp"
+      ],
+      "lines": "303-308",
+      "issue": "setup() selalu masuk AP mode selama 5 menit setiap reboot meskipun kredensial WiFi sudah tersimpan di flash (bertentangan dengan komentar baris 4-5).",
+      "improvement": "Jika kredensial WiFi (dan api_key) sudah tersimpan di flash, langsung masuk mode WIFI_STA saat boot tanpa menunggu jendela AP 5 menit."
+    },
+    {
+      "id": "FW-03",
+      "layer": "firmware",
+      "files": [
+        "firmware/provision/provision.cpp"
+      ],
+      "lines": "316-326",
+      "issue": "dnsServer.processNextRequest() belum dipanggil di dalam loop() saat apMode aktif, sehingga redirect otomatis captive portal sering gagal di HP.",
+      "improvement": "Panggil dnsServer.processNextRequest() di setiap iterasi loop() selama apMode == true."
+    },
+    {
+      "id": "FW-04",
+      "layer": "firmware",
+      "files": [
+        "firmware/provision/provision.cpp"
+      ],
+      "issue": "Belum ada penyimpanan api_key / api_base_url di Preferences, belum ada tombol reset fisik, dan belum digabung dengan HTTP client.",
+      "improvement": "Simpan api_key dan api_base_url ke NVS Preferences, gunakan tombol fisik BOOT bawaan ESP32 DevKit (GPIO 0) untuk masuk ulang mode pairing dan LED onboard (GPIO 2) sebagai indikator status, serta gabungkan dengan HTTP client."
+    },
+    {
+      "id": "FW-05",
+      "layer": "firmware",
+      "files": [
+        "firmware/net-test/net_test.cpp",
+        "firmware/demo/secrets.h"
+      ],
+      "issue": "DEVICE_KEY dan WIFI_SSID masih hardcoded lewat #include \"secrets.h\".",
+      "improvement": "Hapus ketergantungan pada secrets.h yang di-hardcode; ambil kredensial WiFi dan api_key secara dinamis dari NVS setelah alur Reverse-Claim."
+    },
+    {
+      "id": "FW-06",
+      "layer": "firmware",
+      "files": [
+        "firmware/demo/demo.cpp",
+        "firmware/hardware/hardware.cpp"
+      ],
+      "issue": "Belum ada konversi jarak HC-SR04 ke persentase isi hopper (% hopper), belum ada kontrol aktuator dropper/servo, dan belum ada siklus pencatatan makan ke backend.",
+      "improvement": "Implementasikan konversi jarak HC-SR04 ke persen hopper, kontrol aktuator dropper/servo sesuai jadwal, serta siklus POST /api/device/feedings -> tunggu 30 menit -> PATCH /api/device/feedings/[id]."
+    },
+    {
+      "id": "BE-01",
+      "layer": "backend",
+      "files": [
+        "backend/routes/device-claim.js",
+        "database/schema.sql"
+      ],
+      "lines": "39-53",
+      "issue": "Saat user mengklaim alat via pairing_code, backend me-rotate api_key baru dan mengembalikannya ke browser, padahal ESP32 tanpa layar dan tanpa stiker QR tidak punya cara menerima api_key tersebut tanpa flash ulang.",
+      "improvement": "Terapkan alur Reverse-Claim: tambah kolom devices.hardware_id dan tabel pairing_tokens, serta tambah endpoint POST /api/device/pair-token (untuk browser) dan POST /api/device/pair (dipanggil ESP32 agar api_key langsung diterima ESP32 via HTTPS)."
+    },
+    {
+      "id": "BE-02",
+      "layer": "backend-frontend-sync",
+      "files": [
+        "backend/routes/pet.js",
+        "frontend/components/views/PetView.js",
+        "frontend/components/views/DashboardView.js",
+        "frontend/data/api-supabase.js"
+      ],
+      "lines": "backend/routes/pet.js:34-72, frontend/components/views/PetView.js:268-272",
+      "issue": "Backend sudah menyediakan DELETE /api/pet?device_id=N dan PATCH /api/pet menolak name kosong (requireText), sedangkan tombol hapus di PetView.js masih memanggil updatePet(deviceId, { name: '' }) alih-alih deletePet(deviceId), dan GET /api/pet mengembalikan 404 saat pet tidak ada.",
+      "improvement": "Hubungkan tombol hapus profil di PetView.js ke deletePet(deviceId) (DELETE /api/pet?device_id=N), serta ubah GET /api/pet dan DashboardView agar menangani kondisi pet kosong dengan mengembalikan null (bukan 404 fatal) supaya blank card bekerja mulus dengan Supabase."
+    },
+    {
+      "id": "FE-01",
+      "layer": "frontend",
+      "files": [
+        "frontend/components/views/ConnectDeviceView.js",
+        "frontend/components/views/DeviceView.js"
+      ],
+      "lines": "frontend/components/views/DeviceView.js:208-250",
+      "issue": "ConnectDeviceView dan ClaimModal masih berpola developer-first: user diminta mengetik kode manual seperti FEED-DEMO-01 lalu menyalin api_key secara manual.",
+      "improvement": "Ubah ConnectDeviceView dan ClaimModal agar langsung menampilkan kode pairing 6 digit dengan countdown 10 menit + panduan singkat captive portal, lalu otomatis lanjut saat Supabase Realtime mendeteksi perangkat baru masuk (tanpa menampilkan/menyalin api_key)."
+    },
+    {
+      "id": "FE-02",
+      "layer": "frontend",
+      "files": [
+        "frontend/components/AppShell.js"
+      ],
+      "issue": "Modal Ganti password (ChangePasswordModalHost) masih menggunakan simulasi setTimeout, belum terhubung ke autentikasi asli.",
+      "improvement": "Sambungkan submit modal Ganti password di AppShell.js ke supabase.auth.updateUser({ password })."
+    }
+  ]
+}

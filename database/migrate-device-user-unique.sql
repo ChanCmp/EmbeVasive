@@ -1,3 +1,7 @@
+-- ⚠️ OBSOLETE — JANGAN dijalankan setelah migrate-multi-device.sql.
+-- File ini membuat ulang devices_user_id_key (1 device/user) yang justru
+-- DIHAPUS oleh multi-device. Menjalankannya setelah multi-device merusak
+-- fitur multi-device diam-diam. Dipertahankan hanya untuk riwayat.
 -- ════════════════════════════════════════════════════════════
 -- Pet Feeder — migrasi NON-destruktif untuk DB yang sudah ada
 -- (untuk memaksa 1 device per user di level DB).

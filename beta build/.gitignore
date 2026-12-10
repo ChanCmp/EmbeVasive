@@ -1,0 +1,24 @@
+# Setting lokal Claude Code
+.claude/settings.local.json
+
+# Rahasia (Supabase service role key, dll) — jangan pernah di-commit
+.env
+.env.*
+!.env.example
+
+# Node / Next.js / Vercel
+node_modules/
+.next/
+out/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Firmware secrets (per-device, never committed)
+secrets.h
+firmware/*/secrets.h
