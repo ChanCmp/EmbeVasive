@@ -4,23 +4,18 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, readJson, requireHardwareId, requirePairToken, requireText } from '@/backend/http';
 
-const RATE_WINDOW_MS = 5 * 60 * 1000;
+const RATE_WINDOW_MIN = 5;
 const RATE_MAX_ATTEMPTS = 10;
-const buckets = new Map();
 
-function enforceRateLimit(key) {
-  const now = Date.now();
-  const list = (buckets.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (list.length >= RATE_MAX_ATTEMPTS) {
-    fail('Terlalu banyak percobaan pairing. Coba lagi beberapa menit lagi.', 429);
-  }
-  list.push(now);
-  buckets.set(key, list);
-  if (buckets.size > 500) {
-    for (const [k, v] of buckets) {
-      if (!v.some((ts) => now - ts < RATE_WINDOW_MS)) buckets.delete(k);
-    }
-  }
+// Rate-limit lintas-instance via RPC (bukan Map in-memory yang tidak berbagi di serverless).
+async function enforceRateLimit(key) {
+  const { data: ok, error } = await getServiceClient().rpc('pair_rate_allow', {
+    p_key: key,
+    p_max: RATE_MAX_ATTEMPTS,
+    p_window_min: RATE_WINDOW_MIN,
+  });
+  if (error) throw error;
+  if (!ok) fail('Terlalu banyak percobaan pairing. Coba lagi beberapa menit lagi.', 429);
 }
 
 function clientIp(req) {
@@ -30,12 +25,12 @@ function clientIp(req) {
 }
 
 export const POST = handle(async (req) => {
-  enforceRateLimit('ip:' + clientIp(req));
+  await enforceRateLimit('ip:' + clientIp(req));
 
   const body = await readJson(req);
   const token = requirePairToken(body.pairing_token);
   const hardwareId = requireHardwareId(body.hardware_id);
-  enforceRateLimit('hw:' + hardwareId);
+  await enforceRateLimit('hw:' + hardwareId);
 
   const deviceName = body.device_name !== undefined && body.device_name !== null && String(body.device_name).trim() !== ''
     ? requireText(body.device_name, 'device_name', 40)

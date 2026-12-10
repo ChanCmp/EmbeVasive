@@ -256,7 +256,7 @@ void enterProvisioningMode() {
   String apSsid = getApSsid();
   Serial.println("\nEntering AP provisioning mode '" + apSsid + "'");
   WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(apSsid.c_str());
+  WiFi.softAP(apSsid.c_str(), "pawfeeder-setup"); // pass AP; rotasi per deployment
   dnsServer.start(53, "*", WiFi.softAPIP());
 
   server.on("/", HTTP_GET, []() {
