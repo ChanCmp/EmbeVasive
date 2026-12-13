@@ -4,11 +4,10 @@
 //   - kunci baris device (FOR UPDATE) + ownership check
 //   - snapshot (pets + feedings + feeding_schedule + telemetri) → device_archive
 //   - hapus pets/feedings/feeding_schedule + telemetri direset
-//   - API key di-rotate + pairing_code baru (lama langsung tidak berlaku)
+//   - API key di-rotate + pairing_code baru (tidak dikembalikan ke eks-owner)
 //   - user_id = null (belum terhubung)
 // Semua proses terjadi dalam SATU transaction Postgres; error di tengah = rollback
 // penuh, jadi tidak ada state setengah dan retry tidak menggandakan arsip.
-// Kredensial langsung return hanya setelah commit.
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, readJson, requireId } from '@/backend/http';
 
@@ -25,6 +24,14 @@ export const POST = handle(async (req) => {
     }
     throw error;
   }
-
-  return json({ ok: true, pairing_code: data.pairing_code, api_key: data.api_key });
+  // Hapus foto best-effort via Storage API — SQL tak boleh DELETE storage.objects (trigger Supabase)
+  const marker = '/storage/v1/object/public/pet-photos/';
+  const url = data && data.photo_url;
+  const at = url ? url.indexOf(marker) : -1;
+  if (at >= 0) {
+    const name = decodeURIComponent(url.slice(at + marker.length).split('?')[0]);
+    const { error: rmErr } = await db.storage.from('pet-photos').remove([name]);
+    if (rmErr) console.error('unpair: gagal hapus foto:', rmErr.message);
+  }
+  return json({ ok: true });
 });

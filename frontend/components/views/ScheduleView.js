@@ -23,7 +23,7 @@ export default function ScheduleView() {
     return { schedules, dev, feedings };
   }, [deviceId]);
 
-  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (state.error) return <LoadError title={title} message={state.error} />;
   if (!state.data) return <Loading title={title} />;
   const { schedules, dev, feedings } = state.data;
 
@@ -76,7 +76,7 @@ export default function ScheduleView() {
         <section className="sch-list-card">
           <div className="sch-list-head">
             <h2>{en ? 'Schedule list' : 'Daftar jadwal'}</h2>
-            <span className="num">{active.length} {en ? 'active' : 'aktif'}</span>
+            <span className="num">{schedules.filter((s) => s.is_active).length} {en ? 'active' : 'aktif'}</span>
           </div>
           {schedules.length ? schedules.map((s) => (
             <div key={s.id} className={`sch-row ${s.is_active ? '' : 'off'}`}>
@@ -138,10 +138,16 @@ function ScheduleModal({ existing, schedules, devices, busy, lang = 'id', onClos
   const [deviceIds, setDeviceIds] = useState(existing ? existing.device_ids : devices.map((d) => d.id));
   const [err, setErr] = useState('');
 
-  const selectedVal = devices.length > 1 && deviceIds.length === devices.length ? 'all' : String(deviceIds[0] ?? (devices[0]?.id ?? ''));
+  const hasSubset = !!(existing && existing.device_ids.length > 1 && existing.device_ids.length < devices.length);
+  const selectedVal = devices.length > 1 && deviceIds.length === devices.length
+    ? 'all'
+    : deviceIds.length > 1
+      ? 'subset'
+      : String(deviceIds[0] ?? (devices[0]?.id ?? ''));
   const onSelectDevice = (val) => {
     setErr('');
     if (val === 'all') setDeviceIds(devices.map((d) => d.id));
+    else if (val === 'subset' && existing) setDeviceIds(existing.device_ids);
     else if (val) setDeviceIds([Number(val)]);
     else setDeviceIds([]);
   };
@@ -168,6 +174,11 @@ function ScheduleModal({ existing, schedules, devices, busy, lang = 'id', onClos
             <label htmlFor="fDev">{en ? 'Device' : 'Perangkat'}</label>
             <select className="input pet-select" id="fDev" value={selectedVal} disabled={!devices.length}
               onChange={(e) => onSelectDevice(e.target.value)}>
+              {hasSubset && (
+                <option value="subset">
+                  {existing.device_ids.map((id) => (devices.find((d) => d.id === id) || {}).name || `#${id}`).join(', ')}
+                </option>
+              )}
               {devices.length > 1 && <option value="all">{en ? 'All devices' : 'Semua perangkat'}</option>}
               {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>

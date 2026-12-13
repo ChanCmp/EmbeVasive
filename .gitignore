@@ -38,3 +38,4 @@ reference/
 
 # Snapshot duplikat (bukan source)
 beta build/
+dist/

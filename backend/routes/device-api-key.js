@@ -2,8 +2,8 @@
 // Hanya hash SHA-256 yang disimpan; key asli dikembalikan SEKALI ke browser.
 import { createHash, randomBytes } from 'node:crypto';
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, readJson, requireId } from '@/backend/http';
-import { ownedDeviceOrFail } from '@/backend/data';
+import { handle, json, readJson, requireId } from '@/backend/http';
+import { ownedDeviceOrFail, q } from '@/backend/data';
 
 export const POST = handle(async (req) => {
   const user = await getCurrentUser(req);
@@ -14,7 +14,6 @@ export const POST = handle(async (req) => {
   const apiKey = 'pf_live_' + randomBytes(20).toString('hex');
   const hash = createHash('sha256').update(apiKey).digest('hex');
 
-  const { error } = await getServiceClient().from('devices').update({ api_key_hash: hash }).eq('id', dev.id);
-  if (error) throw error;
+  await q(getServiceClient().from('devices').update({ api_key_hash: hash }).eq('id', dev.id));
   return json({ api_key: apiKey }, 201);
 });

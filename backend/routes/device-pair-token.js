@@ -7,26 +7,27 @@
 import { randomInt } from 'node:crypto';
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
 import { handle, json, PG } from '@/backend/http';
+import { q } from '@/backend/data';
 
 export const POST = handle(async (req) => {
   const user = await getCurrentUser(req);
   const db = getServiceClient();
 
   // Buang token lama milik user yang belum dipakai (mereka kadaluarsa/boros)
-  const { error: delError } = await db.from('pairing_tokens')
-    .delete().eq('user_id', user.id).is('used_at', null);
-  if (delError) throw delError;
+  await q(db.from('pairing_tokens')
+    .delete().eq('user_id', user.id).is('used_at', null));
 
   const expiresAt = () => new Date(Date.now() + 10 * 60 * 1000).toISOString();
   for (let attempt = 0; attempt < 5; attempt++) {
     const token = String(randomInt(100000, 1000000)); // 6 digit
+    const expires_at = expiresAt();
     const { error } = await db.from('pairing_tokens').insert({
       token,
       user_id: user.id,
-      expires_at: expiresAt(),
+      expires_at,
     });
     if (!error) {
-      return json({ token, expires_at: expiresAt(), ttl_seconds: 600 }, 201);
+      return json({ token, expires_at, ttl_seconds: 600 }, 201);
     }
     if (error.code === PG.UNIQUE) continue; // token kembar — coba lagi
     throw error;

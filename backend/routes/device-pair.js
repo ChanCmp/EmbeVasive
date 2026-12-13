@@ -3,25 +3,28 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, readJson, requireHardwareId, requirePairToken, requireText } from '@/backend/http';
+import { q } from '@/backend/data';
 
 const RATE_WINDOW_MIN = 5;
 const RATE_MAX_ATTEMPTS = 10;
 
 // Rate-limit lintas-instance via RPC (bukan Map in-memory yang tidak berbagi di serverless).
 async function enforceRateLimit(key) {
-  const { data: ok, error } = await getServiceClient().rpc('pair_rate_allow', {
+  const ok = await q(getServiceClient().rpc('pair_rate_allow', {
     p_key: key,
     p_max: RATE_MAX_ATTEMPTS,
     p_window_min: RATE_WINDOW_MIN,
-  });
-  if (error) throw error;
+  }));
   if (!ok) fail('Terlalu banyak percobaan pairing. Coba lagi beberapa menit lagi.', 429);
 }
 
 function clientIp(req) {
-  const fwd = req.headers.get('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  return req.headers.get('x-real-ip') || 'local';
+  const ip = req.headers.get('x-vercel-forwarded-for') || req.headers.get('x-forwarded-for');
+  if (ip) {
+    const first = ip.split(',')[0].trim();
+    if (first) return first;
+  }
+  return req.headers.get('x-real-ip')?.trim() || 'local';
 }
 
 export const POST = handle(async (req) => {

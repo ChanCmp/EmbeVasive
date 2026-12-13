@@ -3,7 +3,7 @@
 // DELETE /api/pet/photo?device_id=N  → hapus file + pets.photo_url = null
 import { getCurrentUser, getCurrentPet, getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, requireId } from '@/backend/http';
-import { ownedDeviceOrFail } from '@/backend/data';
+import { ownedDeviceOrFail, q } from '@/backend/data';
 
 const BUCKET = 'pet-photos';
 const MAX_BYTES = 1024 * 1024;
@@ -36,6 +36,7 @@ async function petForDevice(user, req) {
 
 export const POST = handle(async (req) => {
   const user = await getCurrentUser(req);
+  const pet = await petForDevice(user, req);
   if (!(req.headers.get('content-type') || '').startsWith('image/jpeg')) {
     fail('Foto harus dikirim sebagai JPEG (Content-Type: image/jpeg).', 415);
   }
@@ -45,8 +46,6 @@ export const POST = handle(async (req) => {
   if (!buf.length) fail('File foto kosong.');
   if (buf.length > MAX_BYTES) fail('Ukuran foto maksimal 1 MB setelah dikompres.', 413);
   if (!(buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)) fail('File bukan JPEG yang valid.', 415);
-
-  const pet = await petForDevice(user, req);
   const db = getServiceClient();
   const path = `pet-${pet.id}-${Date.now()}.jpg`;
 
@@ -66,8 +65,7 @@ export const POST = handle(async (req) => {
 export const DELETE = handle(async (req) => {
   const user = await getCurrentUser(req);
   const pet = await petForDevice(user, req);
-  const { error } = await getServiceClient().from('pets').update({ photo_url: null }).eq('id', pet.id);
-  if (error) throw error;
+  await q(getServiceClient().from('pets').update({ photo_url: null }).eq('id', pet.id));
   const removed = await removeOld(pet.photo_url);
   return json({ ok: true, warnings: removed ? [] : ['Foto lama gagal dihapus di bucket — hapus manual dari Supabase Storage.'] });
 });

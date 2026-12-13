@@ -65,15 +65,15 @@ export function requireId(v) {
   return id;
 }
 
+export function requireDeviceIds(v, field = 'device_ids') {
+  if (!Array.isArray(v) || !v.every((id) => Number.isInteger(id) && id > 0)) {
+    fail(`${field} harus array integer positif.`);
+  }
+  return [...new Set(v)];
+}
+
 /** Kode error Postgres yang sering muncul */
 export const PG = { UNIQUE: '23505', CHECK: '23514' };
-
-export function requireCode(v, field = 'pairing_code') {
-  if (typeof v !== 'string') fail(`${field} wajib diisi.`);
-  const t = v.trim().toUpperCase();
-  if (!/^[A-Z0-9-]{4,32}$/.test(t)) fail(`${field} harus berupa huruf/angka/tanda hubung (4–32 karakter).`);
-  return t;
-}
 
 /** Token pairing reverse-claim: 6 digit angka (strip spasi/tanda hubung). */
 export function requirePairToken(v, field = 'pairing_token') {

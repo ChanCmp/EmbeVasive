@@ -21,9 +21,9 @@ export default function HistoryView() {
       devices.map((d) => (d.pet_name && d.pet_name.trim() ? { deviceId: d.id, name: d.pet_name.trim(), deviceName: d.name } : null)),
     ]);
     return { feedings, baseline, pets: petList.filter(Boolean) };
-  }, [deviceId, days, devices.length]);
+  }, [deviceId, devices.length]);
 
-  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (state.error) return <LoadError title={title} message={state.error} />;
   if (!state.data) return <Loading title={title} />;
   const { feedings: allFeedings, baseline, pets } = state.data;
   const feedings = allFeedings.slice(0, days);

@@ -5,14 +5,19 @@ import { getCurrentPet, getServiceClient } from '@/backend/supabase';
 import { fail } from '@/backend/http';
 import { classifyAll } from '@/shared/domain/severity';
 import { deviceView, normalizeSchedule } from '@/shared/domain/derive';
-import { nextFeeding } from '@/shared/domain/next-feed';
 
 const DAY = 86400000;
 const BASELINE_EXTRA_DAYS = 14; // riwayat tambahan supaya baseline (10 sesi normal) bisa dihitung
-const FEEDING_COLS = 'id, schedule_id, device_id, pet_id, scheduled_at, dispensed_g, leftover_g, status, synced_at';
+const FEEDING_COLS = 'id, schedule_id, device_id, pet_id, scheduled_at, dispensed_g, leftover_g, baseline_pct, drop_pct, status, synced_at';
 
 const num = (v) => (v == null ? null : Number(v));
-const toFeeding = (f) => ({ ...f, dispensed_g: num(f.dispensed_g), leftover_g: num(f.leftover_g) });
+const toFeeding = (f) => ({
+  ...f,
+  dispensed_g: num(f.dispensed_g),
+  leftover_g: num(f.leftover_g),
+  baseline_pct: num(f.baseline_pct),
+  drop_pct: num(f.drop_pct),
+});
 
 /** Supabase tidak bisa dihubungi → 503 dengan pesan yang jelas (bukan 500 umum). */
 export async function q(builder) {
@@ -28,9 +33,8 @@ export async function q(builder) {
 
 /** Device milik user; 404 bila tidak ada (ownership check). */
 export async function ownedDeviceOrFail(userId, deviceId) {
-  const { data, error } = await getServiceClient()
-    .from('devices').select('*').eq('id', deviceId).eq('user_id', userId).maybeSingle();
-  if (error) throw error;
+  const data = await q(getServiceClient()
+    .from('devices').select('*').eq('id', deviceId).eq('user_id', userId).maybeSingle());
   if (!data) fail('Perangkat tidak ditemukan.', 404);
   return data;
 }
@@ -66,16 +70,20 @@ export async function assertOwnedDevices(userId, deviceIds) {
 
 /** Ganti keterkaitan devices untuk sebuah schedule (validasi kepemilikan devices). */
 export async function replaceScheduleDeviceLinks(userId, scheduleId, deviceIds) {
-  const db = getServiceClient();
-  if (!deviceIds.length) {
-    await q(db.from('schedule_device').delete().eq('schedule_id', scheduleId));
-    return;
+  const { error } = await getServiceClient().rpc('replace_schedule_device_links', {
+    p_user_id: userId,
+    p_schedule_id: scheduleId,
+    p_device_ids: deviceIds,
+  });
+  if (error) {
+    const msg = error.message || '';
+    if (msg.includes('device_not_found')) fail('Device tidak ditemukan.', 404);
+    if (msg.includes('schedule_not_found')) fail('Jadwal tidak ditemukan.', 404);
+    if (/failed to fetch|fetch failed|network/i.test(msg)) {
+      fail('Server tidak bisa terhubung ke Supabase. Cek .env.local, atau project Supabase sedang di-pause (buka supabase.com → Restore project).', 503);
+    }
+    throw error;
   }
-  const found = await q(db.from('devices').select('id').in('id', deviceIds).eq('user_id', userId));
-  if (found.length !== deviceIds.length) fail('Device tidak ditemukan.', 404);
-  await q(db.from('schedule_device').delete().eq('schedule_id', scheduleId));
-  const { error } = await db.from('schedule_device').insert(deviceIds.map((device_id) => ({ schedule_id: scheduleId, device_id })));
-  if (error) throw error;
 }
 
 export async function feedingsSince(petId, fromMs) {
@@ -91,9 +99,11 @@ export async function classifiedFeedings(pet, days) {
 }
 
 /** Satu device + data turunan (stok/online/next feed). api_key_hash dihapus. */
-export async function deviceWithView(dev, pet, schedulesWithLinks) {
+export async function deviceWithView(dev, pet) {
   const weekAgo = Date.now() - 7 * DAY;
-  const refilled = dev.hopper_refilled_at ? new Date(dev.hopper_refilled_at).getTime() : weekAgo;
+  const refilled = dev.hopper_refilled_at
+    ? new Date(dev.hopper_refilled_at).getTime()
+    : (dev.paired_at ? new Date(dev.paired_at).getTime() : weekAgo);
   const { api_key_hash, ...safe } = dev;
   const row = {
     ...safe,
@@ -103,12 +113,9 @@ export async function deviceWithView(dev, pet, schedulesWithLinks) {
   };
   const feedings = pet ? await feedingsSince(pet.id, Math.min(weekAgo, refilled)) : [];
   const view = deviceView(row, feedings);
-  const linked = (schedulesWithLinks || []).filter((s) => s.device_ids.includes(dev.id));
-  const next = nextFeeding(linked);
   return {
     ...view,
     pet: pet ? { id: pet.id, name: pet.name, photo_url: pet.photo_url } : null,
-    next_feed: next ? { feed_time: next.feed_time, at: next.at } : null,
   };
 }
 
@@ -116,7 +123,6 @@ export async function deviceWithPetView(userId, deviceId, { requirePet = false }
   const dev = await ownedDeviceOrFail(userId, deviceId);
   const pet = await getCurrentPet(dev.id);
   if (!pet && requirePet) fail('Pet belum terdaftar. Jalankan database/seed.sql.', 404);
-  const schedules = await userSchedulesWithLinks(userId);
-  return { dev: await deviceWithView(dev, pet, schedules), pet };
+  return { dev: await deviceWithView(dev, pet), pet };
 }
 

@@ -43,21 +43,27 @@ export function PairingFlow({ existingCount = 0, onConnected, onCancel }) {
 
   useEffect(() => {
     if (done) return;
+    let alive = true;
+    let busy = false;
     const check = async () => {
+      if (busy || !alive) return;
+      busy = true;
       try {
         const session = await getSession();
-        if (session && session.devices && session.devices.length > existingCount) {
+        if (alive && session && session.devices && session.devices.length > existingCount) {
+          alive = false;
           setDone(true);
           toast(en ? 'Device connected successfully' : 'Perangkat berhasil terhubung');
           onConnected();
         }
       } catch { /* coba lagi siklus berikutnya */ }
+      finally { busy = false; }
     };
     const t = setInterval(check, 3000);
     // tab background di-throttle browser; cek ulang saat tab kembali visible
     const onVisible = () => { if (document.visibilityState === 'visible') check(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { alive = false; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [done, existingCount, onConnected, toast, en]);
 
   const token = pairInfo && pairInfo.token ? pairInfo.token.replace(/(\d{3})(\d{3})/, '$1 $2') : '';
@@ -85,7 +91,7 @@ export function PairingFlow({ existingCount = 0, onConnected, onCancel }) {
       )}
       <ol className="pair-steps">
         <li>{en ? 'Power on your PawFeeder (or hold the BOOT button for 5s until the LED blinks rapidly)' : 'Nyalakan PawFeeder baru (atau tahan tombol BOOT 5 detik sampai LED kedip cepat)'}</li>
-        <li>{en ? "Connect to WiFi 'PawFeeder-XXXX', then open http://192.168.4.1/" : "Sambungkan WiFi ke 'PawFeeder-XXXX', lalu buka http://192.168.4.1/"}</li>
+        <li>{en ? "Connect to WiFi 'PawFeeder-XXXX' (password: pawfeeder-setup), then open http://192.168.4.1/" : "Sambungkan WiFi ke 'PawFeeder-XXXX' (password: pawfeeder-setup), lalu buka http://192.168.4.1/"}</li>
         <li>{en ? "Select your 2.4 GHz WiFi, enter password + 6-digit code + server URL, then click 'Hubungkan'" : "Pilih WiFi rumah (2.4 GHz), masukkan password + kode 6 digit dari dashboard, klik 'Hubungkan'"}</li>
       </ol>
       <div className="modal-actions" style={{ marginTop: 14 }}>

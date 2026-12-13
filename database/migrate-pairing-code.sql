@@ -1,3 +1,6 @@
+-- Urutan migrasi DB lama: (1) migrate-pairing-code.sql → (2) migrate-multi-device.sql
+--   → (3) migrate-device-archive.sql → (4) migrate-reverse-pair.sql
+--   → (5) migrate-rate-limit.sql → (6) migrate-reclassify-target.sql.
 -- ════════════════════════════════════════════════════════════
 -- Pet Feeder — migrasi NON-destruktif untuk DB yang sudah ada
 -- (dibuat sebelum devices.pairing_code ada).

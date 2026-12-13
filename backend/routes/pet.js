@@ -4,7 +4,7 @@
 // Threshold baru hanya berlaku untuk sesi makan berikutnya — status lama tidak dihitung ulang.
 import { getCurrentUser, getCurrentPet, getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, readJson, requireId, requireInt, requireText } from '@/backend/http';
-import { ownedDeviceOrFail } from '@/backend/data';
+import { ownedDeviceOrFail, q } from '@/backend/data';
 
 function deviceIdFromParams(req) {
   const raw = new URL(req.url).searchParams.get('device_id');
@@ -39,8 +39,7 @@ export const DELETE = handle(async (req) => {
   const pet = await getCurrentPet(id);
   if (!pet) fail('Pet belum terdaftar.', 404);
 
-  const { error } = await getServiceClient().from('pets').delete().eq('id', pet.id);
-  if (error) throw error;
+  await q(getServiceClient().from('pets').delete().eq('id', pet.id));
 
   const warnings = [];
   if (pet.photo_url && !(await removePhotoFile(pet.photo_url))) {
@@ -78,14 +77,10 @@ export const PATCH = handle(async (req) => {
 
   const db = getServiceClient();
   if (!pet) {
-    const { data, error } = await db
-      .from('pets').insert({ device_id: id, ...patch }).select().single();
-    if (error) throw error;
+    const data = await q(db.from('pets').insert({ device_id: id, ...patch }).select().single());
     return json(data, 201);
   }
 
-  const { data, error } = await db
-    .from('pets').update(patch).eq('id', pet.id).select().single();
-  if (error) throw error;
+  const data = await q(db.from('pets').update(patch).eq('id', pet.id).select().single());
   return json(data);
 });

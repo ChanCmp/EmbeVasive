@@ -51,6 +51,26 @@ assert(kept[0].status === 'urgent', `keepStatus: ekspektasi 'urgent', dapat '${k
 const zero = classifyAll([{ id: 101, dispensed_g: 100, leftover_g: 100, scheduled_at: classified[0].scheduled_at, status: 'normal' }], pet);
 assert(zero[0].status === 'normal' && zero[0].drop_pct == null, `consumed 0% tanpa history: ekspektasi 'normal' (drop null), dapat ${zero[0].status}`);
 
+// dispensed_g = 0: sesi di-skip (tanpa pembagian) — parity dengan SQL `dispensed_g <= 0`
+const zeroDisp = classifyAll([{ id: 102, dispensed_g: 0, leftover_g: 0, scheduled_at: classified[0].scheduled_at, status: 'normal' }], pet);
+assert(zeroDisp[0].status === 'normal', `dispensed_g=0: ekspektasi 'normal' (skip), dapat '${zeroDisp[0].status}'`);
+
+// M17: currentBaseline dengan <3 sesi normal → null (bukan angka)
+const few = classifyAll(values.slice(0, 2).map((c, i) => mk(i + 1, c)), pet);
+assert(currentBaseline(few) === null, `currentBaseline <3 normal: ekspektasi null, dapat ${currentBaseline(few)}`);
+
+// derive.js smoke: deviceView fallback hopper_refilled_at → paired_at (M20);
+// buildNotifications tidak melempar dan id notifikasi membawa dev.id (M27).
+import { deviceView, buildNotifications } from '../shared/domain/derive.js';
+const dev = { id: 7, paired_at: '2026-12-01T00:00:00Z', hopper_refilled_at: null, hopper_level_pct: null };
+const dv = deviceView(dev, [{ scheduled_at: '2026-12-02T00:00:00Z', dispensed_g: 30 }]);
+assert(dv && dv.id === 7, 'deviceView: ekspektasi object dengan id 7');
+const notifs = buildNotifications({ pet: { id: 1, name: 'Mochi' }, dev, classified: [], readIds: new Set() });
+assert(Array.isArray(notifs), 'buildNotifications: ekspektasi array');
+for (const n of notifs) {
+  assert(String(n.id).includes('7'), `notif id membawa dev.id: ${n.id}`);
+}
+
 if (failed === 0) {
   console.log(`✓ severity.js OK — ${classified.length} sesi klasifikasi sesuai ekspektasi (baseline ${baseline.toFixed(1)}%)`);
 } else {

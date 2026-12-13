@@ -13,7 +13,7 @@ export async function deviceFromKey(req) {
   const hash = createHash('sha256').update(key).digest('hex');
   const db = getServiceClient();
   const dev = await q(db.from('devices').select('*').eq('api_key_hash', hash).maybeSingle());
-  if (!dev) fail('API key alat tidak valid.', 401);
+  if (!dev || !dev.user_id) fail('API key alat tidak valid.', 401);
 
   const now = new Date().toISOString();
   await q(db.from('devices').update({ last_seen_at: now }).eq('id', dev.id));

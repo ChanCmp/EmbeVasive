@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from './AppShell';
 
 /**
@@ -9,9 +9,16 @@ import { useApp } from './AppShell';
 export function useData(loader, deps = []) {
   const { version } = useApp();
   const [state, setState] = useState({ data: null, error: null });
+  const prevDeps = useRef(deps);
 
   useEffect(() => {
     let alive = true;
+    const depsChanged = prevDeps.current.length !== deps.length
+      || prevDeps.current.some((d, i) => !Object.is(d, deps[i]));
+    if (depsChanged) {
+      prevDeps.current = deps;
+      setState({ data: null, error: null });
+    }
     loader()
       .then((data) => { if (alive) setState({ data, error: null }); })
       .catch((err) => { if (alive) setState((s) => ({ data: s.data, error: err.message || String(err) })); });
@@ -27,23 +34,23 @@ export function useData(loader, deps = []) {
  * lalu semua halaman memuat ulang data. run() mengembalikan true bila berhasil.
  */
 export function useAction() {
-  const { toast, refresh } = useApp();
+  const { toast, refresh, lang = 'id' } = useApp();
   const [busy, setBusy] = useState(false);
 
-  const run = useCallback(async (fn, successMsg) => {
+  const run = useCallback(async (fn, successMsg, { refresh: doRefresh = true } = {}) => {
     setBusy(true);
     try {
       await fn();
       if (successMsg) toast(successMsg);
-      refresh();
+      if (doRefresh) refresh();
       return true;
     } catch (err) {
-      toast(err.message || 'Gagal menyimpan.', 'alert');
+      toast(err.message || (lang === 'en' ? 'Failed to save.' : 'Gagal menyimpan.'), 'alert');
       return false;
     } finally {
       setBusy(false);
     }
-  }, [toast, refresh]);
+  }, [toast, refresh, lang]);
 
   return [busy, run];
 }

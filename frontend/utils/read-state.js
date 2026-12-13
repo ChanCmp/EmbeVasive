@@ -10,3 +10,7 @@ export function addReadIds(ids) {
   ids.forEach((i) => set.add(i));
   try { localStorage.setItem(READ_KEY, JSON.stringify([...set])); } catch { /* storage diblokir */ }
 }
+
+export function clearReadIds() {
+  try { localStorage.removeItem(READ_KEY); } catch { /* storage diblokir */ }
+}

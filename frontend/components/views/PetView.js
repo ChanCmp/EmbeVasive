@@ -32,6 +32,8 @@ export default function PetView() {
     return { dev, pet, chrono: (feedings || []).slice().reverse() };
   }, [deviceId]);
 
+  useEffect(() => { setEdits({}); setErr(''); }, [deviceId]);
+
   const pet = state.data && state.data.pet;
   // nilai form = data tersimpan + perubahan yang belum disimpan
   const draft = useMemo(() => (pet ? { ...Object.fromEntries(FIELDS.map((k) => [k, pet[k]])), ...edits } : null), [pet, edits]);
@@ -46,7 +48,7 @@ export default function PetView() {
     urgent: sim.filter((f) => f.status === 'urgent').length,
   }), [sim]);
 
-  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (state.error) return <LoadError title={title} message={state.error} />;
   if (!state.data) return <Loading title={title} />;
   const orderOk = draft ? draft.watch_pct < draft.moderate_pct && draft.moderate_pct < draft.urgent_pct : true;
   const dirty = draft && pet ? FIELDS.some((k) => draft[k] !== pet[k]) : false;
@@ -320,27 +322,10 @@ function AddPetModal({ devices = [], activeDeviceId, lang = 'id', onClose, onAdd
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    let alive = true;
-    (async () => {
-      setLoadingDevs(true);
-      const checks = await Promise.all(
-        devices.map(async (d) => {
-          try {
-            const p = await getPet(d.id);
-            const hasPet = !!(p && p.name && p.name.trim());
-            return hasPet ? null : d;
-          } catch {
-            return d;
-          }
-        })
-      );
-      if (!alive) return;
-      const free = checks.filter(Boolean);
-      setAvailable(free);
-      setSelectedDev(free.length ? String(free[0].id) : '');
-      setLoadingDevs(false);
-    })();
-    return () => { alive = false; };
+    const free = devices.filter((d) => !d.pet_name || !d.pet_name.trim());
+    setAvailable(free);
+    setSelectedDev(free.length ? String(free[0].id) : '');
+    setLoadingDevs(false);
   }, [devices, activeDeviceId]);
 
   const onSubmit = async (e) => {

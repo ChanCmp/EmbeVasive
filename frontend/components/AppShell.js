@@ -8,9 +8,9 @@ import { usePathname } from 'next/navigation';
 import Icon from './Icon';
 import Modal from './Modal';
 import ConnectDeviceView from './views/ConnectDeviceView';
-import { getNotifications, getSession, signOut, subscribe, uploadPetPhoto } from '@/frontend/data/api';
+import { changePassword, getNotifications, getSession, signOut, subscribe, uploadPetPhoto } from '@/frontend/data/api';
 import { PHOTO_TYPES, resizeImage } from '@/frontend/utils/photo';
-import { getBrowserClient } from '@/frontend/supabase';
+import { clearReadIds } from '@/frontend/utils/read-state';
 
 const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -33,6 +33,7 @@ const THEME_LABEL = {
 const THEME_KEY = 'petfeeder.theme';
 const LANG_KEY = 'petfeeder.lang';
 const DEVICE_KEY = 'petfeeder.activeDevice';
+const USER_AVATAR_KEY = 'petfeeder.userAvatar';
 
 export default function AppShell({ children }) {
   const pathname = usePathname();
@@ -46,11 +47,19 @@ export default function AppShell({ children }) {
   const [theme, setTheme] = useState('auto');
   const [lang, setLang] = useState('id');
   const [deviceId, setDeviceId] = useState(null);
+  const [holdView, setHoldView] = useState(false);
+
+  const toastTimersRef = useRef([]);
+  useEffect(() => () => toastTimersRef.current.forEach(clearTimeout), []);
 
   const toast = useCallback((msg, icon = 'check') => {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((t) => [...t, { id, msg, icon }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
+    const timer = setTimeout(() => {
+      toastTimersRef.current = toastTimersRef.current.filter((x) => x !== timer);
+      setToasts((t) => t.filter((x) => x.id !== id));
+    }, 3200);
+    toastTimersRef.current.push(timer);
   }, []);
 
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
@@ -77,13 +86,20 @@ export default function AppShell({ children }) {
   const changeDevice = useCallback((id) => {
     setDeviceId(id);
     try { localStorage.setItem(DEVICE_KEY, String(id)); } catch { /* storage diblokir */ }
-    refresh();
-  }, [refresh]);
+  }, []);
 
   const logout = async (e) => {
     e.preventDefault();
-    await signOut();
-    window.location.replace('/login');
+    try {
+      await signOut();
+    } finally {
+      clearReadIds();
+      try {
+        localStorage.removeItem(DEVICE_KEY);
+        localStorage.removeItem(USER_AVATAR_KEY);
+      } catch { /* storage diblokir */ }
+      window.location.replace('/login');
+    }
   };
 
   useEffect(() => {
@@ -148,7 +164,7 @@ export default function AppShell({ children }) {
       if (!file) return;
       setPhotoBusy(true);
       try {
-        const res = await uploadPetPhoto(deviceId, await resizeImage(file));
+        const res = await uploadPetPhoto(deviceId, await resizeImage(file, 512, lang));
         toast(lang === 'en' ? 'Pet photo updated' : 'Foto pet diperbarui');
         if (res && res.warnings && res.warnings.length) toast(res.warnings[0], 'alert');
         refresh();
@@ -186,12 +202,12 @@ export default function AppShell({ children }) {
         </div>
       </div>
     )
-    : devices.length === 0 ? <ConnectDeviceView onConnected={refresh} />
-    : deviceId == null ? null
+    : devices.length === 0 && !holdView ? <ConnectDeviceView onConnected={refresh} />
+    : deviceId == null && !holdView ? null
     : children;
 
   return (
-    <AppCtx.Provider value={{ toast, refresh, version, live, deviceId, setDeviceId: changeDevice, devices, pickPhoto, photoBusy, lang, setLang, toggleLang }}>
+    <AppCtx.Provider value={{ toast, refresh, version, live, deviceId, setDeviceId: changeDevice, devices, pickPhoto, photoBusy, setHoldView, lang, setLang, toggleLang }}>
       <div className="app">
         <aside className="sidebar sidebar-oled" aria-label={lang === 'en' ? 'Main navigation' : 'Navigasi utama'}>
           <div className="brand">
@@ -261,7 +277,6 @@ export default function AppShell({ children }) {
   );
 }
 
-const USER_AVATAR_KEY = 'petfeeder.userAvatar';
 
 function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', compact = false }) {
   const [open, setOpen] = useState(false);
@@ -296,7 +311,7 @@ function UserMenuDropup({ user, logout, toast, lang = 'id', prefix = 'um1', comp
       const file = input.files && input.files[0];
       if (!file) return;
       try {
-        const resized = await resizeImage(file, 256);
+        const resized = await resizeImage(file, 256, lang);
         const dataUrl = typeof resized === 'string'
           ? resized
           : await new Promise((resolve, reject) => {
@@ -400,11 +415,7 @@ function ChangePasswordModalHost({ toast, userEmail, lang = 'id' }) {
     setErr('');
     try {
       if (!userEmail) throw new Error(lang === 'en' ? 'Account not loaded yet. Please retry.' : 'Akun belum termuat. Coba lagi.');
-      const sb = getBrowserClient();
-      const { error: signInError } = await sb.auth.signInWithPassword({ email: userEmail, password: cur });
-      if (signInError) throw new Error(lang === 'en' ? 'Current password is incorrect.' : 'Password saat ini salah.');
-      const { error: updateError } = await sb.auth.updateUser({ password: next });
-      if (updateError) throw new Error((lang === 'en' ? 'Failed to change password: ' : 'Gagal mengganti password: ') + updateError.message);
+      await changePassword(userEmail, cur, next, lang);
       toast(lang === 'en' ? 'Password updated' : 'Password berhasil diperbarui');
       setOpen(false);
     } catch (ex) {

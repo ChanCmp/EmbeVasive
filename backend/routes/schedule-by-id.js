@@ -1,12 +1,12 @@
 // PATCH  /api/schedules/[id]  body: { feed_time?: "HH:MM", is_active?: boolean, device_ids?: [id, ...] }
 // DELETE /api/schedules/[id]  (riwayat makan tetap ada, feedings.schedule_id → NULL)
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, PG, readJson, requireId, requireTime } from '@/backend/http';
-import { assertOwnedDevices, replaceScheduleDeviceLinks, userSchedulesWithLinks } from '@/backend/data';
+import { fail, handle, json, PG, readJson, requireDeviceIds, requireId, requireTime } from '@/backend/http';
+import { assertOwnedDevices, q, replaceScheduleDeviceLinks, userSchedulesWithLinks } from '@/backend/data';
 
 async function ownedScheduleOrFail(userId, id) {
-  const schedules = await userSchedulesWithLinks(userId);
-  const s = schedules.find((x) => x.id === id);
+  const s = await q(getServiceClient()
+    .from('feeding_schedule').select('id').eq('id', id).eq('user_id', userId).maybeSingle());
   if (!s) fail('Jadwal tidak ditemukan.', 404);
   return s;
 }
@@ -15,7 +15,7 @@ export const PATCH = handle(async (req, ctx) => {
   const user = await getCurrentUser(req);
   const id = requireId((await ctx.params).id);
   const body = await readJson(req);
-  await ownedScheduleOrFail(user.id, id);
+  if (Object.keys(body).length === 0) fail('Tidak ada perubahan yang dikirim.');
 
   const patch = {};
   if (body.feed_time !== undefined) patch.feed_time = requireTime(body.feed_time);
@@ -26,14 +26,14 @@ export const PATCH = handle(async (req, ctx) => {
   const hasLinks = body.device_ids !== undefined;
   let deviceIds = null;
   if (hasLinks) {
-    if (!Array.isArray(body.device_ids) || !body.device_ids.every((v) => Number.isInteger(Number(v)) && Number(v) > 0)) {
-      fail('device_ids harus array integer positif.');
-    }
-    deviceIds = [...new Set(body.device_ids.map(Number))];
+    deviceIds = requireDeviceIds(body.device_ids);
   }
   if (!Object.keys(patch).length && !hasLinks) fail('Tidak ada perubahan yang dikirim.');
 
-  if (hasLinks) await assertOwnedDevices(user.id, deviceIds);
+  if (Object.keys(patch).length) {
+    await ownedScheduleOrFail(user.id, id);
+    if (hasLinks) await assertOwnedDevices(user.id, deviceIds);
+  }
 
   const db = getServiceClient();
   if (Object.keys(patch).length) {
@@ -53,10 +53,9 @@ export const PATCH = handle(async (req, ctx) => {
 export const DELETE = handle(async (req, ctx) => {
   const user = await getCurrentUser(req);
   const id = requireId((await ctx.params).id);
-  await ownedScheduleOrFail(user.id, id);
-  const db = getServiceClient();
   // feedings.schedule_id → NULL lewat on delete set null
-  const { error } = await db.from('feeding_schedule').delete().eq('id', id).eq('user_id', user.id);
-  if (error) throw error;
+  const deleted = await q(getServiceClient()
+    .from('feeding_schedule').delete().eq('id', id).eq('user_id', user.id).select('id').maybeSingle());
+  if (!deleted) fail('Jadwal tidak ditemukan.', 404);
   return json({ ok: true });
 });

@@ -1,6 +1,6 @@
 /* Data turunan yang dihitung dari baris tabel — dipakai versi mock & Supabase.
    Aman untuk browser maupun server (tidak memakai window/localStorage). */
-import { SEVERITY_META } from './severity';
+import { SEVERITY_META } from './severity.js';
 
 export const LOW_STOCK_PCT = 25;
 const OFFLINE_AFTER_MS = 3 * 60 * 1000;
@@ -15,7 +15,9 @@ export const normalizeSchedule = (s) => ({ ...s, feed_time: String(s.feed_time).
  * @param feedings feedings (minimal kolom scheduled_at, dispensed_g) sejak min(isi ulang, 7 hari lalu)
  */
 export function deviceView(dev, feedings) {
-  const refilledAt = dev.hopper_refilled_at ? new Date(dev.hopper_refilled_at).getTime() : 0;
+  const refilledAt = dev.hopper_refilled_at
+    ? new Date(dev.hopper_refilled_at).getTime()
+    : (dev.paired_at ? new Date(dev.paired_at).getTime() : 0);
   const sinceRefill = feedings
     .filter((f) => new Date(f.scheduled_at).getTime() >= refilledAt)
     .reduce((s, f) => s + Number(f.dispensed_g), 0);
@@ -70,7 +72,7 @@ export function buildNotifications({ pet, dev, classified, readIds }) {
   }
   if (dev.hopper_low) {
     items.push({
-      id: 'stock-' + dev.hopper_refilled_at,
+      id: `stock-${dev.id}-${dev.hopper_refilled_at || dev.paired_at || ''}`,
       kind: 'stock',
       severity: 'watch',
       title: 'Stok makanan hampir habis',
@@ -80,7 +82,7 @@ export function buildNotifications({ pet, dev, classified, readIds }) {
   }
   if (!dev.online) {
     items.push({
-      id: 'offline-' + dev.last_seen_at,
+      id: `offline-${dev.id}-${dev.last_seen_at || dev.paired_at || ''}`,
       kind: 'offline',
       severity: 'urgent',
       title: 'Perangkat offline',

@@ -2,7 +2,7 @@
 // POST /api/schedules  body: { feed_time: "HH:MM", device_ids?: [id, ...] } → jadwal baru (aktif)
 //   device_ids divalidasi ownership — semua device harus milik user yang login.
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, PG, readJson, requireTime } from '@/backend/http';
+import { fail, handle, json, PG, readJson, requireDeviceIds, requireTime } from '@/backend/http';
 import { normalizeSchedule } from '@/shared/domain/derive';
 import { assertOwnedDevices, replaceScheduleDeviceLinks, userSchedulesWithLinks } from '@/backend/data';
 
@@ -18,10 +18,7 @@ export const POST = handle(async (req) => {
 
   let deviceIds = [];
   if (body.device_ids !== undefined) {
-    if (!Array.isArray(body.device_ids) || !body.device_ids.every((v) => Number.isInteger(Number(v)) && Number(v) > 0)) {
-      fail('device_ids harus array integer positif.');
-    }
-    deviceIds = body.device_ids.map(Number);
+    deviceIds = requireDeviceIds(body.device_ids);
   }
 
   await assertOwnedDevices(user.id, deviceIds);

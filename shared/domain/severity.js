@@ -18,11 +18,6 @@
    ========================================================= */
 export const BASELINE_WINDOW = 10;
 
-function consumedPct(f) {
-  if (f.leftover_g == null || !f.dispensed_g) return null;
-  return Math.max(0, (f.dispensed_g - f.leftover_g) / f.dispensed_g) * 100;
-}
-
 /**
  * Hitung status untuk seluruh daftar feedings (urut kronologis, lama -> baru).
  * Mengembalikan array baru: tiap item ditambah consumed_pct, baseline_pct, drop_pct, status.
@@ -32,15 +27,22 @@ function consumedPct(f) {
  * sesi baru). Angka consumed/baseline/drop tetap dihitung untuk ditampilkan.
  */
 export function classifyAll(feedings, pet, { keepStatus = false } = {}) {
-  const sorted = [...feedings].sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
+  const sorted = [...feedings].sort(
+    (a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at) || (a.id ?? 0) - (b.id ?? 0)
+  );
   const normalHistory = [];
   let moderateStreak = 0;
 
   return sorted.map((f) => {
-    const consumed = consumedPct(f);
-    if (consumed == null) {
+    if (f.leftover_g == null) {
       return { ...f, consumed_pct: null, baseline_pct: null, drop_pct: null, status: 'pending' };
     }
+    // Samakan dengan reclassify_feedings(): dispensed_g <= 0 dilewati tanpa pembagian.
+    if (!(Number(f.dispensed_g) > 0)) {
+      const status = keepStatus && f.status ? f.status : 'normal';
+      return { ...f, consumed_pct: null, baseline_pct: null, drop_pct: null, status };
+    }
+    const consumed = Math.max(0, (f.dispensed_g - f.leftover_g) / f.dispensed_g) * 100;
 
     const window = normalHistory.slice(-BASELINE_WINDOW);
     const baseline = window.length >= 3
@@ -58,15 +60,18 @@ export function classifyAll(feedings, pet, { keepStatus = false } = {}) {
       else if (drop >= pet.watch_pct) status = 'watch';
     }
     if (keepStatus && f.status) status = f.status;
+    const persisted = keepStatus && f.baseline_pct != null;
+    const outBaseline = persisted ? Number(f.baseline_pct) : baseline;
+    const outDrop = persisted ? (f.drop_pct != null ? Number(f.drop_pct) : null) : drop;
 
     if (status === 'normal') normalHistory.push(consumed);
-    return { ...f, consumed_pct: consumed, baseline_pct: baseline, drop_pct: drop, status };
+    return { ...f, consumed_pct: consumed, baseline_pct: outBaseline, drop_pct: outDrop, status };
   });
 }
 
 export function currentBaseline(classified) {
-  const normals = classified.filter((f) => f.status === 'normal').slice(-BASELINE_WINDOW);
-  if (!normals.length) return null;
+  const normals = classified.filter((f) => f.status === 'normal' && f.consumed_pct != null).slice(-BASELINE_WINDOW);
+  if (normals.length < 3) return null;
   return normals.reduce((s, f) => s + f.consumed_pct, 0) / normals.length;
 }
 

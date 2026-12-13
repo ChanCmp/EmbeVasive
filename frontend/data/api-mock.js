@@ -50,6 +50,7 @@ export const getSession = async () => {
 export const signIn = async () => {};
 export const signUp = async () => true;
 export const signOut = async () => {};
+export const changePassword = async () => delay(true, 180);
 
 export const getDevice = async (device_id) => {
   const db = getDB();
@@ -194,8 +195,7 @@ export async function unpairDevice(device_id) {
   dev.hopper_read_at = null;
   dev.last_seen_at = null;
   dev.pairing_code = ('UNPAIR-' + Math.random().toString(36).slice(2, 10).toUpperCase()).slice(0, 10);
-  const api_key = 'pf_live_' + [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  return delay({ ok: true, pairing_code: dev.pairing_code, api_key });
+  return delay({ ok: true });
 }
 
 export async function regenerateApiKey(device_id) {

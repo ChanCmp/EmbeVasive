@@ -1,6 +1,7 @@
 // GET /api/user → user yang login { id, email, devices: [{ id, name }] }
 import { getCurrentUser, getUserDevices, getServiceClient } from '@/backend/supabase';
 import { handle, json } from '@/backend/http';
+import { q } from '@/backend/data';
 
 export const GET = handle(async (req) => {
   const user = await getCurrentUser(req);
@@ -9,8 +10,8 @@ export const GET = handle(async (req) => {
   const ids = devices.map((d) => d.id);
   const petNames = {};
   if (ids.length) {
-    const { data: pets } = await getServiceClient()
-      .from('pets').select('device_id,name').in('device_id', ids);
+    const pets = await q(getServiceClient()
+      .from('pets').select('device_id,name').in('device_id', ids));
     (pets || []).forEach((p) => { petNames[p.device_id] = p.name; });
   }
   return json({ id: user.id, email: user.email, devices: devices.map((d) => ({ id: d.id, name: d.name, pet_name: petNames[d.id] ?? null })) });

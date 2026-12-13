@@ -19,7 +19,7 @@ export default function NotificationsView() {
   const [selected, setSelected] = useState(null);
   const state = useData(() => getNotifications(deviceId), [deviceId]);
 
-  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  if (state.error) return <LoadError title={title} message={state.error} />;
   if (!state.data) return <Loading title={title} />;
   const all = state.data.map((n) => localizeNotif(n, lang));
   const unread = all.filter((n) => !n.read);

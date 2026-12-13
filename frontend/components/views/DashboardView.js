@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/frontend/components/Icon';
 import { useApp } from '@/frontend/components/AppShell';
@@ -43,11 +43,11 @@ export default function DashboardView() {
     if (!profiles.length) return;
     if (profiles.some((d) => d.id === deviceId)) return;
     setDeviceId(profiles[0].id);
-  }, [profiles.length, deviceId, devices]);
+  }, [profiles.length, deviceId, devices, setDeviceId]);
 
   const pageTitle = lang === 'en' ? 'Dashboard' : 'Menu Utama';
   // judul statis saat memuat: jam server ≠ jam browser
-  if (state.error && !state.data) return <LoadError title={pageTitle} message={state.error} />;
+  if (state.error) return <LoadError title={pageTitle} message={state.error} />;
   if (!state.data) return <Loading title={pageTitle} />;
   const { dev, pet, schedules, feedings, baseline } = state.data;
   if (!dev && profiles.length) return <Loading title={pageTitle} />; // perangkat aktif kosong sementara — switch berlangsung
@@ -301,16 +301,20 @@ function FullFlipCard({ cardClass = '', isBlank = false, profiles = [], pet, dev
   const { deviceId, setDeviceId, lang = 'id' } = useApp();
   const en = lang === 'en';
   const [flipping, setFlipping] = useState(false);
+  const timersRef = useRef([]);
+  useEffect(() => () => timersRef.current.forEach(clearTimeout), []);
 
   const onRotate = () => {
     if (flipping || !profiles.length) return;
     setFlipping(true);
-    setTimeout(() => {
-      const idx = profiles.findIndex((d) => d.id === deviceId);
-      const nextProfile = profiles[(idx === -1 ? 0 : idx + 1) % profiles.length];
-      if (nextProfile && nextProfile.id !== deviceId) setDeviceId(nextProfile.id);
-    }, 210);
-    setTimeout(() => setFlipping(false), 470);
+    timersRef.current = [
+      setTimeout(() => {
+        const idx = profiles.findIndex((d) => d.id === deviceId);
+        const nextProfile = profiles[(idx === -1 ? 0 : idx + 1) % profiles.length];
+        if (nextProfile && nextProfile.id !== deviceId) setDeviceId(nextProfile.id);
+      }, 210),
+      setTimeout(() => setFlipping(false), 470),
+    ];
   };
 
   if (isBlank) {

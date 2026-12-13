@@ -1,3 +1,7 @@
+-- Urutan migrasi DB lama: (1) migrate-pairing-code.sql → (2) migrate-multi-device.sql
+--   → (3) migrate-device-archive.sql → (4) migrate-reverse-pair.sql
+--   → (5) migrate-rate-limit.sql → (6) migrate-reclassify-target.sql.
+--   (migrate-device-user-unique.sql OBSOLETE — jangan dijalankan.)
 -- ============================================================
 -- Migrasi multi-device + tabel schedule_device (NON-destruktif)
 -- Untuk DB yang sudah ada (bukan schema.sql — itu untuk DB fresh).
@@ -43,6 +47,7 @@ begin
     raise exception 'feeding_schedule berisi baris tanpa user_id (device belum di-pair). Selesaikan manual dulu, lalu re-run migrasi.';
   end if;
 end $$;
+alter table public.feeding_schedule alter column user_id set not null;
 
 -- 3. dedupe (user_id, feed_time) + backfill links
 create temporary table tmp_canonical on commit drop as
@@ -73,108 +78,52 @@ alter table public.feeding_schedule drop column device_id;
 -- 5. hapus unique index 1-device-per-user
 drop index if exists public.devices_user_id_key;
 
--- 6. unpair RPC lama (uuid) → dipisah jadi unpair_device(uuid, bigint) per-device
+-- 6. unpair RPC lama (uuid) → dihapus; unpair_device(uuid, bigint) dibuat di migrate-device-archive.sql
 drop function if exists public.unpair_device(uuid);
 
-create or replace function public.unpair_device(p_user_id uuid, p_device_id bigint)
-returns jsonb
+-- 6b. RPC atomik untuk ganti tautan device milik jadwal
+create or replace function public.replace_schedule_device_links(
+  p_user_id uuid,
+  p_schedule_id bigint,
+  p_device_ids bigint[]
+)
+returns void
 language plpgsql
+security definer set search_path = public
 as $$
 declare
-  v_dev      public.devices%rowtype;
-  v_pet      public.pets%rowtype;
-  v_feedings jsonb;
-  v_schedules jsonb;
-  v_schedule_ids bigint[];
-  v_new_key  text;
-  v_new_code text;
-  v_hash     text;
+  v_ids bigint[];
+  v_owned int;
 begin
-  -- A. Cari device milik user (kunci baris untuk serialisasi bersamaan)
-  select * into v_dev
-    from public.devices
-    where id = p_device_id and user_id = p_user_id
-    for update;
+  perform 1 from public.feeding_schedule where id = p_schedule_id and user_id = p_user_id for update;
   if not found then
-    raise exception 'device_not_found';
+    raise exception 'schedule_not_found';
   end if;
 
-  -- B. Snapshot riwayat pra-reset
-  v_pet := null;
-  begin
-    select * into v_pet from public.pets where device_id = v_dev.id limit 1;
-  exception when no_data_found then
-    v_pet := null;
-  end;
+  select coalesce(array_agg(distinct x), '{}'::bigint[])
+    into v_ids
+    from unnest(coalesce(p_device_ids, '{}'::bigint[])) as x;
 
-  select coalesce(jsonb_agg(row_to_json(t)), '[]'::jsonb)
-    into v_feedings
-    from (select * from public.feedings where device_id = v_dev.id order by scheduled_at, id) t;
+  if cardinality(v_ids) > 0 then
+    select count(*) into v_owned
+      from public.devices
+      where id = any(v_ids) and user_id = p_user_id;
+    if v_owned <> cardinality(v_ids) then
+      raise exception 'device_not_found';
+    end if;
+  end if;
 
-  select coalesce(array_agg(s.id), '{}'::bigint[])
-    into v_schedule_ids
-    from public.schedule_device sd
-    join public.feeding_schedule s on s.id = sd.schedule_id
-    where sd.device_id = v_dev.id;
+  delete from public.schedule_device where schedule_id = p_schedule_id;
 
-  select coalesce(jsonb_agg(row_to_json(t)), '[]'::jsonb)
-    into v_schedules
-    from (
-      select s.* from public.feeding_schedule s
-      where s.id = any(v_schedule_ids)
-      order by s.feed_time, s.id
-    ) t;
-
-  v_new_key := 'pf_live_' || encode(gen_random_bytes(20), 'hex');
-  v_new_code := upper(substr(encode(gen_random_bytes(8), 'hex'), 1, 10));
-  v_hash := encode(digest(v_new_key, 'sha256'), 'hex');
-
-  -- C. Simpan arsip (durable: device_id on delete set null, snapshot tetap utuh)
-  insert into public.device_archive (device_id, archived_by, snapshot)
-  values (v_dev.id, p_user_id, jsonb_build_object(
-    'device_id', v_dev.id,
-    'device_name', v_dev.name,
-    'pet', to_jsonb(v_pet),
-    'feedings', v_feedings,
-    'feeding_schedule', v_schedules,
-    'telemetry', jsonb_build_object(
-      'bowl_weight_g', v_dev.bowl_weight_g,
-      'bowl_read_at', v_dev.bowl_read_at,
-      'hopper_level_pct', v_dev.hopper_level_pct,
-      'hopper_read_at', v_dev.hopper_read_at,
-      'last_seen_at', v_dev.last_seen_at,
-      'paired_at', v_dev.paired_at
-    )
-  ));
-
-  -- D. Hapus keterkaitan riwayat (feedings cascade dari pets)
-  delete from public.schedule_device where device_id = v_dev.id;
-  delete from public.pets where device_id = v_dev.id;
-  -- jadwal yang kini tanpa device link — hapus untuk akun ini
-  delete from public.feeding_schedule s
-  where s.user_id = p_user_id
-    and not exists (select 1 from public.schedule_device sd where sd.schedule_id = s.id);
-
-  -- E. Reset device + rotate api_key
-  update public.devices set
-    user_id = null,
-    pairing_code = v_new_code,
-    api_key_hash = v_hash,
-    bowl_weight_g = null,
-    bowl_read_at = null,
-    hopper_level_pct = null,
-    hopper_read_at = null,
-    last_seen_at = null
-  where id = v_dev.id;
-
-  -- F. Return hanya setelah commit (BB: transaction selesai = sukses)
-  return jsonb_build_object('ok', true, 'pairing_code', v_new_code, 'api_key', v_new_key);
+  if cardinality(v_ids) > 0 then
+    insert into public.schedule_device (schedule_id, device_id)
+    select p_schedule_id, d_id from unnest(v_ids) as d_id;
+  end if;
 end;
 $$;
 
-revoke execute on function public.unpair_device(uuid, bigint) from public, anon, authenticated;
-grant execute on function public.unpair_device(uuid, bigint) to service_role;
-
+revoke execute on function public.replace_schedule_device_links(uuid, bigint, bigint[]) from public, anon, authenticated;
+grant execute on function public.replace_schedule_device_links(uuid, bigint, bigint[]) to service_role;
 -- 7. RLS: feeding_schedule policy → user_id; schedule_device policy baru
 drop policy if exists "milik sendiri" on public.feeding_schedule;
 create policy "milik sendiri" on public.feeding_schedule for select to authenticated

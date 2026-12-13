@@ -2,6 +2,7 @@
    (backend memakai service role + validasi). Browser hanya memakai Supabase
    langsung untuk login dan Realtime (anon key, RLS hanya mengizinkan SELECT data milik sendiri). */
 import { getBrowserClient } from '@/frontend/supabase';
+import { readStoredLang } from '@/frontend/utils/i18n';
 import { addReadIds, readIds } from '@/frontend/utils/read-state';
 
 const sb = () => getBrowserClient();
@@ -12,6 +13,7 @@ async function call(method, url, body) {
   const headers = {};
   if (session) headers.Authorization = `Bearer ${session.access_token}`;
   if (body !== undefined) headers['Content-Type'] = isBlob ? 'image/jpeg' : 'application/json';
+  const en = readStoredLang() === 'en';
   let res;
   try {
     res = await fetch(url, {
@@ -20,12 +22,14 @@ async function call(method, url, body) {
       body: body === undefined ? undefined : isBlob ? body : JSON.stringify(body),
     });
   } catch {
-    throw new Error('Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi.');
+    throw new Error(en
+      ? 'Cannot connect to server. Check your connection and try again.'
+      : 'Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi.');
   }
   let data = null;
   try { data = await res.json(); } catch { /* respon tanpa body */ }
   if (!res.ok) {
-    const err = new Error((data && data.error) || `Permintaan gagal (HTTP ${res.status}).`);
+    const err = new Error((data && data.error) || (en ? `Request failed (HTTP ${res.status}).` : `Permintaan gagal (HTTP ${res.status}).`));
     err.status = res.status; // 401 → AppShell mengarahkan ke /login
     throw err;
   }
@@ -44,6 +48,13 @@ export async function signUp(email, password) {
   return !!data.session;
 }
 export const signOut = () => sb().auth.signOut();
+export async function changePassword(email, currentPassword, newPassword, lang = readStoredLang()) {
+  const en = lang === 'en';
+  const { error: signInError } = await sb().auth.signInWithPassword({ email, password: currentPassword });
+  if (signInError) throw new Error(en ? 'Current password is incorrect.' : 'Password saat ini salah.');
+  const { error: updateError } = await sb().auth.updateUser({ password: newPassword });
+  if (updateError) throw new Error((en ? 'Failed to change password: ' : 'Gagal mengganti password: ') + updateError.message);
+}
 
 // ------------------------------------------------------------------ baca
 export const getSession = () => call('GET', '/api/user');

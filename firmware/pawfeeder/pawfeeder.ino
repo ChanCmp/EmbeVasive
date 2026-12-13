@@ -8,10 +8,8 @@
    - WiFi provisioning wizard (AP mode + captive portal)
    - Reverse-claim via backend API (api_key delivered by backend over HTTPS POST)
    - Heartbeat upload to backend (/api/device/readings)
-   - Status LED + BOOT button factory reset
-   - RTC + HX711 + HC-SR04 minimal serial reads (t/c/n/p commands)
-   - NOT implemented: hopper-percent conversion, feeding cycle, servo/dropper,
-     30-minute wait, feeding POST/PATCH, offline queue. Deferred, see plan.md.
+   - Feeding cycle: schedule cache + servo dropper + POST/PATCH feedings
+   - Telemetry: bowl weight (HX711) + hopper pct (HC-SR04) in heartbeat
    - TLS verification uses ESP32 Core's built-in Mozilla CA bundle
      (NetworkClientSecure.useBuiltinCACertBundle) for HTTPS; plain HTTP is
      still permitted for local LAN demos.
@@ -19,6 +17,7 @@
 
 #include <Arduino.h>
 #include <esp_mac.h>
+#include <esp_task_wdt.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
@@ -29,6 +28,7 @@
 #include <RTClib.h>
 #include <HX711.h>
 #include <ArduinoJson.h>
+#include <ESP32Servo.h>
 
 // ------------------------------------------------ pinout
 #define BOOT_BTN_PIN   0    // ESP32 DevKit GPIO 0 — hold >= 5000ms for pairing/factory reset
@@ -39,16 +39,21 @@
 #define HX_SCK         26   // HX711 clock
 #define SDA_PIN        21   // DS3231 SDA
 #define SCL_PIN        22   // DS3231 SCL
+#define SERVO_PIN      13   // MG996R dropper servo
 
 // ------------------------------------------------ constants
-#define AP_WINDOW_MS      0            // AP window is only during pairing (see below)
 #define AP_TIMEOUT_EXIT_MS 1500        // success page display window
 #define CONNECT_TIMEOUT_MS 15000
 #define HEARTBEAT_MS      30000
 #define RECONNECT_MS      30000
 #define NTP_OFFSET_S      (7 * 3600)   // WIB (UTC+7, no DST)
-#define REF_WEIGHT_G      45.6         // demo default — device's reference calibration weight (UNKNOWN on device)
+#define REF_WEIGHT_G      25.1         // beban kalibrasi fisik (gram)
 #define DEFAULT_API_BASE_URL "http://192.168.1.10:3000"  // DEV LAN only — set api_url via portal for production
+#define SERVO_OPEN_MS    1200          // dropper open duration per feed
+#define SCHED_FETCH_MS    (15 * 60000UL)  // schedule cache refresh
+#define LEFTOVER_WAIT_MS  (30 * 60000UL)  // pet feeding window before leftover PATCH
+#define HOPPER_FULL_CM    5.0f
+#define HOPPER_EMPTY_CM   20.0f
 
 // ------------------------------------------------ globals
 RTC_DS3231 rtc;
@@ -59,6 +64,8 @@ DNSServer dnsServer;
 
 bool rtcOk = false;
 bool apMode = false;
+bool ntpSynced = false;
+unsigned long lastNtpAttempt = 0;
 String savedSSID;
 String savedPass;
 String savedApiKey;
@@ -73,6 +80,16 @@ unsigned long lastReconnect = 0;
 bool ledOn = false;
 unsigned long lastLedToggle = 0;
 int consecutiveUnauthorized = 0;
+Servo feederServo;
+struct SchedSlot { int32_t id; int minute; };
+SchedSlot scheds[8];
+int nScheds = 0;
+unsigned long lastSchedFetch = 0;
+bool dispensedToday[8] = {false};
+int dispensedDay = -1;
+int32_t pendingFeedId = -1;
+unsigned long pendingFeedAt = 0;
+bool rtcTimeValid = false;         // RTC present && !lostPower, atau sudah di-set dari NTP
 
 enum LedMode { LED_AP, LED_CONNECT, LED_ONLINE, LED_OFFLINE };
 
@@ -88,7 +105,9 @@ bool loadConfig() {
 
   prefs.begin("calib", true);
   scale.set_scale(prefs.getFloat("scale", 1.0));
-  if (prefs.isKey("offset")) scale.set_offset(prefs.getLong("offset")); else scale.tare(15);
+  if (prefs.isKey("offset")) scale.set_offset(prefs.getLong("offset"));
+  else if (scale.is_ready()) scale.tare(15);
+  else Serial.println("HX711 not ready — skip initial tare");
   prefs.end();
 
   Serial.printf("loadConfig: ssid='%s' api_key_len=%d device_id=%d\n",
@@ -108,6 +127,7 @@ void saveConfig(const String& ssid, const String& pass, const String& apiKey,
 
   savedSSID = ssid; savedPass = pass; savedApiKey = apiKey;
   savedApiUrl = apiUrl; savedDeviceId = deviceId;
+  consecutiveUnauthorized = 0;
 }
 
 void clearPairingConfig() {
@@ -116,6 +136,9 @@ void clearPairingConfig() {
   prefs.end();
   savedSSID = ""; savedPass = ""; savedApiKey = "";
   savedApiUrl = DEFAULT_API_BASE_URL; savedDeviceId = -1;
+  consecutiveUnauthorized = 0;
+  WiFi.disconnect(true, true);
+  ntpSynced = false;
   Serial.println("Config cleared (api_key, ssid, pass, device_id)");
 }
 
@@ -176,12 +199,15 @@ bool connectSta(const String& ssid, const String& pass, unsigned long timeoutMs,
 
 void syncFromNtp() {
   if (WiFi.status() != WL_CONNECTED) return;
+  lastNtpAttempt = millis();
   Serial.println("NTP: connecting...");
   configTime(NTP_OFFSET_S, 0, "pool.ntp.org", "time.nist.gov");
   struct tm t;
-  if (getLocalTime(&t, 10000)) {
+  if (getLocalTime(&t, 5000)) {
+    ntpSynced = true;
     if (rtcOk) {
       rtc.adjust(DateTime(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec));
+      rtcTimeValid = true;
       Serial.println("NTP: RTC DS3231 set");
     } else {
       Serial.println("NTP: system time set (RTC absent)");
@@ -194,26 +220,31 @@ void syncFromNtp() {
 // ------------------------------------------------ HTTP helper
 // HTTPS menggunakan Mozilla Root CA bundle bawaan ESP32 Core (useBuiltinCACertBundle).
 // Plain HTTP tetap didukung untuk server LAN lokal saat demo.
-String httpRequest(const String& url, const String& method, const String& body,
-                   int* outCode, String* outResponse, const String& apiKey) {
-  WiFiClient plain;
-  WiFiClientSecure secure;
-  HTTPClient http;
-  if (url.startsWith("https")) {
-    secure.useBuiltinCACertBundle();
-    http.begin(secure, url);
-  } else {
-    http.begin(plain, url);
-  }
+static int execHttp(HTTPClient& http, const String& method, const String& body,
+                    const String& apiKey, String* outResponse) {
   if (apiKey.length() > 0) http.addHeader("X-Device-Key", apiKey);
   http.addHeader("Content-Type", "application/json");
   http.setTimeout(10000);
   int code = (strcmp(method.c_str(), "GET") == 0) ? http.GET() : http.sendRequest(method.c_str(), body);
-  String response = code > 0 ? http.getString() : "";
+  if (outResponse) *outResponse = (code > 0) ? http.getString() : "";
   http.end();
+  return code;
+}
+
+void httpRequest(const String& url, const String& method, const String& body,
+                 int* outCode, String* outResponse, const String& apiKey) {
+  HTTPClient http;
+  int code = -1;
+  if (url.startsWith("https://")) {
+    WiFiClientSecure secure;
+    secure.useBuiltinCACertBundle();
+    secure.setHandshakeTimeout(10);
+    if (http.begin(secure, url)) code = execHttp(http, method, body, apiKey, outResponse);
+  } else {
+    WiFiClient plain;
+    if (http.begin(plain, url)) code = execHttp(http, method, body, apiKey, outResponse);
+  }
   if (outCode) *outCode = code;
-  if (outResponse) *outResponse = response;
-  return response;
 }
 
 // ------------------------------------------------ claim to backend
@@ -230,8 +261,8 @@ bool claimToBackend(const String& apiUrl, const String& token, const String& har
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, response);
     if (err) { outError = String("Respon server tidak valid: ") + err.c_str(); return false; }
-    String key = doc["api_key"].as<String>();
-    if (key.length() > 0) {
+    const char* key = doc["api_key"];
+    if (key && key[0]) {
       outApiKey = key;
       outDeviceId = doc["device_id"].as<int32_t>();
       return true;
@@ -243,9 +274,8 @@ bool claimToBackend(const String& apiUrl, const String& token, const String& har
   // Error path: surface backend message
   JsonDocument doc;
   deserializeJson(doc, response);
-  String backendErr = doc["error"].as<String>();
-  if (backendErr.length() == 0) backendErr = "HTTP " + String(code);
-  outError = backendErr;
+  const char* err = doc["error"];
+  outError = (err && err[0]) ? String(err) : ("HTTP " + String(code));
   return false;
 }
 
@@ -259,6 +289,8 @@ void enterProvisioningMode() {
   WiFi.softAP(apSsid.c_str(), "pawfeeder-setup"); // pass AP; rotasi per deployment
   dnsServer.start(53, "*", WiFi.softAPIP());
 
+  static bool registered = false;
+  if (!registered) {
   server.on("/", HTTP_GET, []() {
     server.send(200, "text/html", portalHtml());
   });
@@ -274,6 +306,7 @@ void enterProvisioningMode() {
       obj["ssid"] = s;
       obj["rssi"] = WiFi.RSSI(i);
     }
+    WiFi.scanDelete(); // bebasin heap hasil scan
     String out;
     serializeJson(doc, out);
     server.send(200, "application/json", out);
@@ -287,6 +320,8 @@ void enterProvisioningMode() {
     server.sendHeader("Location", "http://192.168.4.1/");
     server.send(302, "text/html", "");
   });
+    registered = true;
+  }
 
   server.begin();
   Serial.println("Setup page: http://192.168.4.1/");
@@ -367,6 +402,17 @@ String errorHtml(const String& msg) {
          "</body></html>";
 }
 
+bool isRfc1918HttpUrl(const String& url) {
+  if (!url.startsWith("http://")) return false;
+  int end = url.indexOf('/', 7);
+  int colon = url.indexOf(':', 7);
+  if (colon > 0 && (end < 0 || colon < end)) end = colon;
+  String host = (end > 7) ? url.substring(7, end) : url.substring(7);
+  int a, b, c, d, n = 0;
+  if (sscanf(host.c_str(), "%d.%d.%d.%d%n", &a, &b, &c, &d, &n) != 4 || n != (int)host.length()) return false;
+  if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+  return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
+}
 void portalPairPost() {
   String ssid = server.arg("ssid");
   if (ssid == "__manual__") ssid = server.arg("ssid_manual");
@@ -407,10 +453,15 @@ void portalPairPost() {
     server.send(400, "text/html", errorHtml("URL Server harus diawali http:// atau https://"));
     return;
   }
+  if (apiUrl.startsWith("http://") && !isRfc1918HttpUrl(apiUrl)) {
+    server.send(400, "text/html", errorHtml("HTTP polos hanya diizinkan untuk IP LAN (10.x, 172.16-31.x, 192.168.x); gunakan https:// untuk server publik"));
+    return;
+  }
 
   // Step 3: validate WiFi with AP alive
   Serial.println("Validating WiFi (keep AP alive)...");
   if (!connectSta(ssid, pass, CONNECT_TIMEOUT_MS, true)) {
+    WiFi.disconnect(false); // release percobaan STA; portal tetap hidup
     server.send(502, "text/html", errorHtml("Gagal konek ke WiFi rumah — cek password / SSID (pastikan 2.4 GHz)"));
     return;
   }
@@ -442,7 +493,10 @@ void exitProvisioningMode() {
   exitAt = 0;
   apMode = false;
   WiFi.mode(WIFI_STA);
-  if (savedSSID.length() > 0) {
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("STA connected: IP %s\n", WiFi.localIP().toString().c_str());
+    syncFromNtp();
+  } else if (savedSSID.length() > 0) {
     if (connectSta(savedSSID, savedPass, CONNECT_TIMEOUT_MS)) {
       Serial.printf("STA connected: IP %s\n", WiFi.localIP().toString().c_str());
       syncFromNtp();
@@ -452,16 +506,110 @@ void exitProvisioningMode() {
   }
 }
 
-// ------------------------------------------------ sensors (minimal)
-void readDistance() {
+// ------------------------------------------------ feeding cycle
+void fetchSchedules() {
+  nScheds = 0;
+  int code = 0; String response = "";
+  httpRequest(savedApiUrl + "/api/device/schedules", "GET", "", &code, &response, savedApiKey);
+  if (code != 200) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, response)) return;
+  for (JsonObject o : doc.as<JsonArray>()) {
+    if (nScheds >= 8) break;
+    String ft = o["feed_time"].as<String>();  // "HH:MM"
+    int sep = ft.indexOf(':');
+    if (sep <= 0) continue;
+    scheds[nScheds] = { o["id"].as<int32_t>(), ft.substring(0, sep).toInt() * 60 + ft.substring(sep + 1).toInt() };
+    nScheds++;
+  }
+  Serial.printf("Schedules cached: %d\n", nScheds);
+}
+
+float bowlWeight() {
+  if (!scale.is_ready()) return -1;
+  return scale.get_units(3);
+}
+
+float hopperPct() {
   digitalWrite(TRIG_PIN, LOW); delayMicroseconds(2);
   digitalWrite(TRIG_PIN, HIGH); delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
-  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
-  if (duration == 0) { Serial.println("distance: no echo"); return; }
-  float cm = duration * 0.0343 / 2.0;
-  Serial.printf("distance: %.1f cm\n", cm);
+  long dur = pulseIn(ECHO_PIN, HIGH, 30000);
+  if (dur == 0) return -1;
+  float cm = dur * 0.0343 / 2.0;
+  float pct = (HOPPER_EMPTY_CM - cm) * 100.0f / (HOPPER_EMPTY_CM - HOPPER_FULL_CM);
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  return pct;
 }
+
+String isoWib(const DateTime& t) {
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d+07:00",
+           t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second());
+  return String(buf);
+}
+
+void runFeedingCycle() {
+  if (!rtcTimeValid && !ntpSynced) return; // jam belum sinkron: jangan dispense dengan waktu salah
+  DateTime t = rtcTimeValid ? rtc.now() : DateTime(time(nullptr) + NTP_OFFSET_S);
+  int dayKey = t.year() * 10000 + t.month() * 100 + t.day();
+  if (dayKey != dispensedDay) {
+    dispensedDay = dayKey;
+    for (int i = 0; i < 8; i++) dispensedToday[i] = false;
+  }
+  if (WiFi.status() == WL_CONNECTED && savedApiKey.length() > 0 &&
+      (lastSchedFetch == 0 || millis() - lastSchedFetch >= SCHED_FETCH_MS)) {
+    lastSchedFetch = millis();
+    fetchSchedules();
+  }
+  int minute = t.hour() * 60 + t.minute();
+  for (int i = 0; i < nScheds; i++) {
+    if (dispensedToday[i] || minute != scheds[i].minute) continue; // fire hanya di menit persis slot (anti double-dispense pasca reboot)
+    dispensedToday[i] = true;
+    float before = bowlWeight();
+    feederServo.write(90); delay(SERVO_OPEN_MS); feederServo.write(0);
+    float after = bowlWeight();
+    float dispensed = (before >= 0 && after >= 0) ? max(0.0f, after - before) : 20.0f;
+    String body = String("{\"schedule_id\":") + scheds[i].id
+                + ",\"scheduled_at\":\"" + isoWib(t)
+                + "\",\"dispensed_g\":" + String(dispensed, 1) + "}";
+    int code = 0; String response = "";
+    httpRequest(savedApiUrl + "/api/device/feedings", "POST", body, &code, &response, savedApiKey);
+    Serial.printf("Feed sched=%d dispensed=%.1fg POST -> %d\n", scheds[i].id, dispensed, code);
+    if (code == 201) {
+      JsonDocument doc;
+      if (!deserializeJson(doc, response)) {
+        pendingFeedId = doc["id"].as<int32_t>();
+        pendingFeedAt = millis() + LEFTOVER_WAIT_MS;
+      }
+    }
+  }
+  if (pendingFeedId >= 0 && (int32_t)(millis() - pendingFeedAt) >= 0) {
+    int32_t id = pendingFeedId;
+    pendingFeedId = -1;
+    float w = bowlWeight();
+    if (w >= 0) {
+      int code = 0;
+      httpRequest(savedApiUrl + "/api/device/feedings/" + String(id), "PATCH",
+                  String("{\"leftover_g\":") + String(w, 1) + "}", &code, nullptr, savedApiKey);
+      Serial.printf("Leftover PATCH %d -> %d\n", id, code);
+    }
+  }
+}
+
+String buildReadingBody() {
+  float w = bowlWeight();
+  float h = hopperPct();
+  String body = "{";
+  bool any = false;
+  if (w >= 0) { body += "\"bowl_weight_g\":" + String(w, 1); any = true; }
+  if (h >= 0) { if (any) body += ","; body += "\"hopper_level_pct\":" + String(h, 0); any = true; }
+  body += "}";
+  return any ? body : String("{}");
+}
+
+// ------------------------------------------------ sensors (minimal)
 
 void readWeight() {
   if (!scale.is_ready()) { Serial.println("weight: HX711 not ready"); return; }
@@ -470,49 +618,67 @@ void readWeight() {
 }
 
 // ------------------------------------------------ commands
-void handleCommand(char cmd) {
-  switch (cmd) {
-    case 't':
-      scale.tare(15);
-      prefs.begin("calib", false);
-      prefs.putLong("offset", scale.get_offset());
-      prefs.end();
-      Serial.println("Tare done (saved)");
-      break;
-    case 'c': {
-      if (!scale.is_ready()) { Serial.println("calibrate: HX711 not ready"); break; }
-      scale.calibrate_scale(REF_WEIGHT_G, 15);
-      prefs.begin("calib", false);
-      prefs.putFloat("scale", scale.get_scale());
-      prefs.putLong("offset", scale.get_offset());
-      prefs.end();
-      Serial.printf("Calibrated: factor=%.4f (saved)\n", scale.get_scale());
+void handleCommand(const String& cmd) {
+  if (cmd == "t" || cmd == "tare") {
+    if (!scale.is_ready()) { Serial.println("tare: HX711 not ready"); return; }
+    scale.tare(15);
+    prefs.begin("calib", false);
+    prefs.putLong("offset", scale.get_offset());
+    prefs.end();
+    Serial.println("Tare done (saved)");
+    readWeight();
+  } else if (cmd == "c" || cmd == "calibrate") {
+    if (!scale.is_ready()) { Serial.println("calibrate: HX711 not ready"); return; }
+    scale.calibrate_scale(REF_WEIGHT_G, 15);
+    float s = scale.get_scale();
+    if (!isfinite(s) || s == 0.0f) {
+      Serial.println("calibrate: invalid scale factor, not saved");
       return;
     }
-    case 'n': syncFromNtp(); return;
-    case 'p':
-      Serial.println("Re-entering AP provisioning mode (dev-only)");
-      clearPairingConfig();
-      enterProvisioningMode();
-      return;
+    prefs.begin("calib", false);
+    prefs.putFloat("scale", s);
+    prefs.putLong("offset", scale.get_offset());
+    prefs.end();
+    Serial.printf("Calibrated: factor=%.4f (saved)\n", s);
+    readWeight();
+  } else if (cmd == "n" || cmd == "ntp") {
+    syncFromNtp();
+  } else if (cmd == "reset") {
+    Serial.println("Factory reset -> entering AP provisioning mode");
+    clearPairingConfig();
+    enterProvisioningMode();
+  } else if (cmd == "status") {
+    Serial.printf("WiFi=%d apMode=%d device=%d rtc=%d hx711=%d ntp=%d\n",
+                  WiFi.status(), apMode, savedDeviceId, rtcOk, scale.is_ready(), ntpSynced);
+  } else if (cmd == "help") {
+    Serial.println("Commands: t (tare), c (calibrate), n (ntp), status, reset, help");
+  } else {
+    Serial.println("Unknown command. Type 'help'.");
   }
 }
 
 // ------------------------------------------------ setup/loop
 void setup() {
   Serial.begin(115200);
+  Serial.setTimeout(50);
+  WiFi.persistent(false);
   delay(1000);
   Serial.println("\nPawFeeder — unified firmware");
+  esp_task_wdt_config_t wdtCfg = { .timeout_ms = 30000, .idle_core_mask = 0, .trigger_panic = true };
+  esp_task_wdt_reconfigure(&wdtCfg);
+  esp_task_wdt_add(NULL);
 
   pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
   pinMode(STATUS_LED_PIN, OUTPUT);
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
+  feederServo.attach(SERVO_PIN);
 
   Wire.begin(SDA_PIN, SCL_PIN);
   rtcOk = rtc.begin(&Wire);   // guarded — no hardware required
+  rtcTimeValid = rtcOk && !rtc.lostPower(); // lostPower: RTC ada tapi waktu tak valid — NTP akan set kemudian
 
-  scale.begin(HX_DT, HX_SCK);
+  scale.begin(HX_DT, HX_SCK, true);   // fastProcessor: 240MHz butuh delayMicroseconds di _shiftIn
   scale.set_median_mode();
   if (scale.is_ready()) {
     Serial.println("HX711 ready");
@@ -535,10 +701,11 @@ void setup() {
     enterProvisioningMode();
   }
 
-  Serial.println("Commands: t = tare, c = calibrate, n = sync NTP, p = AP provisioning mode (dev-only)");
+  Serial.println("Commands: t (tare), c (calibrate), n (ntp), status, reset, help");
 }
 
 void loop() {
+  esp_task_wdt_reset();
   // Button handling (fire ONCE per >= 5s hold until button released)
   if (digitalRead(BOOT_BTN_PIN) == LOW) {
     if (bootHoldStart == 0) bootHoldStart = millis();
@@ -557,17 +724,18 @@ void loop() {
   updateStatusLed();
 
   // Serial commands (case-insensitive)
-  while (Serial.available() > 0) {
-    char cmd = tolower(Serial.read());
-    if (cmd == 't' || cmd == 'c') { handleCommand(cmd); readWeight(); }
-    else if (cmd == 'n' || cmd == 'p') { handleCommand(cmd); }
+  if (Serial.available() > 0) {
+    String line = Serial.readStringUntil('\n');
+    line.trim();
+    line.toLowerCase();
+    if (line.length() > 0) handleCommand(line);
   }
 
   // AP mode
   if (apMode) {
     dnsServer.processNextRequest();
     server.handleClient();
-    if (exitAt > 0 && millis() >= exitAt) exitProvisioningMode();
+    if (exitAt > 0 && (int32_t)(millis() - exitAt) >= 0) exitProvisioningMode();
     return;
   }
 
@@ -575,19 +743,27 @@ void loop() {
   if (savedApiUrl.length() == 0) savedApiUrl = DEFAULT_API_BASE_URL;
 
   // Reconnect
-  if (WiFi.status() != WL_CONNECTED && millis() - lastReconnect > RECONNECT_MS && savedSSID.length() > 0) {
-    lastReconnect = millis();
-    connectSta(savedSSID, savedPass, CONNECT_TIMEOUT_MS);
+  if (WiFi.status() != WL_CONNECTED) {
+    ntpSynced = false;
+    lastNtpAttempt = 0;
+    if (millis() - lastReconnect > RECONNECT_MS && savedSSID.length() > 0) {
+      lastReconnect = millis();
+      WiFi.begin(savedSSID.c_str(), savedPass.c_str()); // non-blocking; stack auto-reconnect sendiri
+    }
+  } else if (!ntpSynced && (lastNtpAttempt == 0 || millis() - lastNtpAttempt >= 60000)) {
+    syncFromNtp();
   }
+  // Feeding cycle + leftover follow-up
+  runFeedingCycle();
 
   // Heartbeat (immediate on first tick, then every HEARTBEAT_MS)
   if (WiFi.status() == WL_CONNECTED && savedApiKey.length() > 0 &&
       (lastHeartbeat == 0 || millis() - lastHeartbeat >= HEARTBEAT_MS)) {
     lastHeartbeat = millis();
-    String body = "{}";
+    String body = buildReadingBody();
     String url = savedApiUrl + "/api/device/readings";
-    int code = 0; String response = "";
-    httpRequest(url, "POST", body, &code, &response, savedApiKey);
+    int code = 0;
+    httpRequest(url, "POST", body, &code, nullptr, savedApiKey);
     Serial.printf("Heartbeat POST /api/device/readings -> %d\n", code);
     if (code == 401) {
       consecutiveUnauthorized++;

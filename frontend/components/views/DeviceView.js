@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Icon from '@/frontend/components/Icon';
 import Modal from '@/frontend/components/Modal';
 import { useApp } from '@/frontend/components/AppShell';
@@ -10,17 +10,66 @@ import { getDevice, markRefilled, regenerateApiKey, updateDeviceName, unpairDevi
 import { fmtDate, fmtNum, timeAgo } from '@/frontend/utils/format';
 
 export default function DeviceView() {
-  const { toast, live, refresh, deviceId, devices, lang = 'id' } = useApp();
+  const { toast, live, refresh, deviceId, devices, setHoldView, lang = 'id' } = useApp();
   const en = lang === 'en';
   const title = en ? 'Devices' : 'Daftar perangkat';
   const [busy, run] = useAction();
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState(null); // 'rename' | 'regen' | 'unpair' | 'claim'
-  const [unpairCode, setUnpairCode] = useState(null);
+  const [unpaired, setUnpaired] = useState(false);
   const [newKey, setNewKey] = useState(null);
   const state = useData(() => getDevice(deviceId), [deviceId]);
 
-  if (state.error && !state.data) return <LoadError title={title} message={state.error} />;
+  useEffect(() => () => setHoldView?.(false), [setHoldView]);
+
+  const closeUnpair = () => {
+    setModal(null);
+    setUnpaired(false);
+    setHoldView?.(false);
+    refresh();
+  };
+
+  const unpairedModal = modal === 'unpair' && (
+    <Modal onClose={() => { if (busy) return; if (unpaired) closeUnpair(); else setModal(null); }}>
+      {unpaired ? (
+        <div className="confirm-dialog">
+          <h3>{en ? 'Device unpaired' : 'Perangkat dilepas'}</h3>
+          <p className="confirm-dialog-lead">
+            {en
+              ? 'This device has been disconnected from your account and returned to pairing mode.'
+              : 'Perangkat telah diputus dari akun ini dan kembali ke mode pairing.'}
+          </p>
+          <div className="modal-actions">
+            <button className="btn btn-primary" type="button" onClick={closeUnpair}>
+              {en ? 'Done' : 'Selesai'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="confirm-dialog">
+          <h3>{en ? 'Unpair this device?' : 'Lepaskan pairing?'}</h3>
+          <p className="confirm-dialog-lead">{en ? 'This device will be disconnected from your account and return to pairing mode.' : 'Perangkat akan diputus dari akun ini dan kembali ke mode pairing.'}</p>
+          <ul className="confirm-dialog-list">
+            <li>{en ? 'Feeding history, pet profile, and schedules will be permanently removed.' : 'Riwayat makan, profil pet, dan jadwal dihapus permanen.'}</li>
+            <li>{en ? 'Bowl and hopper readings will be reset.' : 'Data bowl & hopper direset ke kosong.'}</li>
+            <li>{en ? 'The old API key and pairing code will be revoked (requires setup again).' : 'API key & kode pairing lama hangus (perlu setup ulang).'}</li>
+          </ul>
+          <div className="modal-actions">
+            <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>{en ? 'Cancel' : 'Batal'}</button>
+            <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
+              setHoldView?.(true);
+              const ok = await run(() => unpairDevice(deviceId), null, { refresh: false });
+              if (ok) setUnpaired(true);
+              else setHoldView?.(false);
+            }}><Icon name="alert" />{busy ? (en ? 'Unpairing…' : 'Memproses…') : (en ? 'Yes, unpair' : 'Ya, lepaskan')}</button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+
+  if (modal === 'unpair' && (unpaired || busy) && (state.error || !state.data)) return unpairedModal;
+  if (state.error) return <LoadError title={title} message={state.error} />;
   if (!state.data) return <Loading title={title} />;
   const dev = state.data;
   const bowl = live ? live.bowl : dev.bowl_weight_g;
@@ -169,45 +218,7 @@ export default function DeviceView() {
           </div>
         </Modal>
       )}
-      {modal === 'unpair' && (
-        <Modal onClose={() => { if (busy) return; setModal(null); setUnpairCode(null); }}>
-          {unpairCode ? (
-            <>
-              <h3>{en ? 'Device unpaired' : 'Perangkat dilepas'}</h3>
-              <p className="muted small">{en ? 'The old pairing credentials are no longer valid. New credentials generated:' : 'Kode pairing lama tidak berlaku lagi. Kredensial baru:'}</p>
-              <div className="tiny muted" style={{ marginTop: 10 }}><b>{en ? 'New pairing code' : 'Kode pairing baru'}</b></div>
-              <div className="keybox" style={{ marginTop: 6 }}>{unpairCode.code}</div>
-              <div className="tiny muted" style={{ marginTop: 12 }}><b>{en ? 'New API key' : 'API key baru'}</b> ({en ? 'old key revoked' : 'lama tidak berlaku'})</div>
-              <div className="keybox" style={{ marginTop: 6 }}>{unpairCode.apiKey}</div>
-              <div className="modal-actions">
-                <button className="btn btn-sm" type="button" onClick={async () => {
-                  try { await navigator.clipboard.writeText(unpairCode.apiKey); toast(en ? 'New API key copied' : 'API key baru disalin'); }
-                  catch { toast(en ? 'Copy failed, please copy manually' : 'Gagal menyalin, salin manual', 'alert'); }
-                }}><Icon name="copy" />{en ? 'Copy key' : 'Salin key'}</button>
-                <button className="btn btn-primary" type="button" onClick={() => { setModal(null); setUnpairCode(null); refresh(); }}>{en ? 'Done' : 'Selesai'}</button>
-              </div>
-            </>
-          ) : (
-            <div className="confirm-dialog">
-              <h3>{en ? 'Unpair this device?' : 'Lepaskan pairing?'}</h3>
-              <p className="confirm-dialog-lead">{en ? 'This device will be disconnected from your account and return to pairing mode.' : 'Perangkat akan diputus dari akun ini dan kembali ke mode pairing.'}</p>
-              <ul className="confirm-dialog-list">
-                <li>{en ? 'Feeding history, pet profile, and schedules will be permanently removed.' : 'Riwayat makan, profil pet, dan jadwal dihapus permanen.'}</li>
-                <li>{en ? 'Bowl and hopper readings will be reset.' : 'Data bowl & hopper direset ke kosong.'}</li>
-                <li>{en ? 'The old API key and pairing code will be revoked (requires setup again).' : 'API key & kode pairing lama hangus (perlu setup ulang).'}</li>
-              </ul>
-              <div className="modal-actions">
-                <button className="btn btn-ghost" type="button" onClick={() => setModal(null)}>{en ? 'Cancel' : 'Batal'}</button>
-                <button className="btn btn-danger" type="button" disabled={busy} onClick={async () => {
-                  let code = null;
-                  const ok = await run(async () => { code = await unpairDevice(deviceId); });
-                  if (ok) setUnpairCode({ code: code.pairing_code, apiKey: code.api_key });
-                }}><Icon name="alert" />{busy ? (en ? 'Unpairing…' : 'Memproses…') : (en ? 'Yes, unpair' : 'Ya, lepaskan')}</button>
-              </div>
-            </div>
-          )}
-        </Modal>
-      )}
+      {unpairedModal}
     </>
   );
 }

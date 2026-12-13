@@ -1,3 +1,6 @@
+-- Urutan migrasi DB lama: (1) migrate-pairing-code.sql → (2) migrate-multi-device.sql
+--   → (3) migrate-device-archive.sql → (4) migrate-reverse-pair.sql
+--   → (5) migrate-rate-limit.sql → (6) migrate-reclassify-target.sql.
 -- Migrasi: Reverse-Claim (pairing_tokens + devices.hardware_id)
 -- Non-destruktif. Bukan bagian schema.sql yang DROP CASCADE —
 -- satu klik di SQL Editor SUDAH BUKAN bahaya data, hanya ADD/CREATE.
@@ -75,6 +78,7 @@ begin
       name = coalesce(v_name, name),
       api_key_hash = p_api_key_hash,
       pairing_code = p_pairing_code,
+      hopper_refilled_at = v_now,
       paired_at = v_now,
       last_seen_at = v_now
     where id = v_dev.id
@@ -82,12 +86,12 @@ begin
   else
     insert into public.devices (
       user_id, name, hardware_id, api_key_hash, pairing_code,
-      hopper_capacity_g, paired_at, last_seen_at
+      hopper_capacity_g, hopper_refilled_at, paired_at, last_seen_at
     ) values (
       v_tok.user_id,
       coalesce(v_name, 'PawFeeder ' || replace(right(p_hardware_id, 5), ':', '')),
       p_hardware_id, p_api_key_hash, p_pairing_code,
-      1000, v_now, v_now
+      1000, v_now, v_now, v_now
     )
     returning * into v_dev;
   end if;

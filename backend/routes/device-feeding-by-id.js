@@ -19,7 +19,7 @@ export const PATCH = handle(async (req, ctx) => {
   if (leftover_g > Number(f.dispensed_g)) fail(`leftover_g tidak boleh lebih dari dispensed_g (${Number(f.dispensed_g)} g).`);
 
   await q(db.from('feedings').update({ leftover_g }).eq('id', id));
-  await q(db.rpc('reclassify_feedings', { p_pet_id: f.pet_id }));
+  await q(db.rpc('reclassify_feedings', { p_pet_id: f.pet_id, p_feeding_id: id }));
 
   const data = await q(db.from('feedings').select('id, leftover_g, status').eq('id', id).single());
   return json({ ...data, leftover_g: Number(data.leftover_g) });

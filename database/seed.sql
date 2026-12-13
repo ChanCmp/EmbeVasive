@@ -3,13 +3,13 @@
 -- Jalankan SETELAH schema.sql. Data perangkat dihapus lalu diisi ulang
 -- (akun login tetap ada, sambungan akun ↔ perangkat ikut lepas).
 --
--- Dua perangkat, keduanya BELUM punya pemilik. Hubungkan lewat dashboard
--- (masuk → Hubungkan perangkat → kode pairing):
---   Feeder Ruang Tamu  (pet Mochi, nafsu makan sedang turun)  kode pairing: FEED-DEMO-01
---   Feeder Kamar       (pet Kopi, normal)                     kode pairing: FEED-DEMO-02
+-- Dua perangkat, keduanya BELUM punya pemilik. Hubungkan lewat flow Reverse-Claim
+-- (POST /api/device/pair-token → POST /api/device/pair dengan hardware_id di bawah):
+--   Feeder Ruang Tamu  (pet Mochi, nafsu makan sedang turun)  hardware_id: AA:BB:CC:DD:EE:01
+--   Feeder Kamar       (pet Kopi, normal)                     hardware_id: AA:BB:CC:DD:EE:02
 -- API key alat demo (dipakai simulator / requests.http di Fase 4–5):
---   ID 1: pf_demo_7c1e0a2f9b4d4e8a8f3c6b5a1d2e0f9c
---   ID 2: pf_demo_2b8d4f1a6c3e4a9b8e7d5c4b3a2f1e0d
+--   Feeder Ruang Tamu: pf_demo_7c1e0a2f9b4d4e8a8f3c6b5a1d2e0f9c
+--   Feeder Kamar:      pf_demo_2b8d4f1a6c3e4a9b8e7d5c4b3a2f1e0d
 -- Yang disimpan di DB hanya hash SHA-256-nya. Ganti lewat halaman Perangkat
 -- ("Buat key baru") sebelum dipakai serius.
 --
@@ -18,7 +18,7 @@
 -- sesi makan tanpa schedule_id.
 -- =========================================================
 
--- Guard: file ini MENGHAPUS data perangkat (truncate) — hanya jalan saat flag eksplisit "app.allow_drop" == 'true'.
+-- Guard: file ini MENGHAPUS data perangkat demo (delete) — hanya jalan saat flag eksplisit "app.allow_drop" == 'true'.
 -- Jalankan satu baris dulu di session SQL Editor: select set_config('app.allow_drop', 'true', false);
 DO $$
 begin
@@ -42,14 +42,18 @@ declare
   v_last   record;
   v_times  time[] := array['07:00'::time, '12:00'::time, '17:00'::time, '21:00'::time];
 begin
-  -- public.users tidak dikosongkan: barisnya milik akun Supabase Auth
-  truncate public.feedings, public.schedule_device, public.feeding_schedule, public.pets, public.devices
-    restart identity cascade;
+  -- public.users, device_archive, dan pairing_tokens tidak dihapus (hindari TRUNCATE ... CASCADE).
+  delete from public.feedings;
+  delete from public.schedule_device;
+  delete from public.feeding_schedule;
+  delete from public.pets;
+  delete from public.devices;
 
   for v_i in 1..2 loop
-  insert into public.devices (name, pairing_code, api_key_hash, paired_at, last_seen_at,
+  insert into public.devices (name, hardware_id, pairing_code, api_key_hash, paired_at, last_seen_at,
                               hopper_capacity_g, hopper_refilled_at, hopper_level_pct, hopper_read_at)
   values ((array['Feeder Ruang Tamu', 'Feeder Kamar'])[v_i],
+          (array['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02'])[v_i],
           (array['FEED-DEMO-01', 'FEED-DEMO-02'])[v_i],
           encode(sha256(((array['pf_demo_7c1e0a2f9b4d4e8a8f3c6b5a1d2e0f9c',
                                 'pf_demo_2b8d4f1a6c3e4a9b8e7d5c4b3a2f1e0d'])[v_i])::bytea), 'hex'),

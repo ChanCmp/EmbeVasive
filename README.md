@@ -22,8 +22,7 @@ IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, fee
 
 Pre-packaged archives are available under **[Releases](https://github.com/ChanCmp/EmbeVasive/releases)**:
 
-- `pawfeeder-beta-v0.7-demo.zip` - Core app ready for demo (Next.js app, Supabase SQL, production ESP32 firmware, without `node_modules` or `.next`).
-- `pawfeeder-beta-v0.7-experiments.zip` - Separate archive with experimental firmware sketches (`demo`, `hardware`, `net-test`, `provision`).
+- `pawfeeder-v1.5.0.zip` - Full bundle (app, backend, database SQL, firmware, docs) without `node_modules`, `.next`, or secrets.
 
 ## Project Structure
 
@@ -42,7 +41,7 @@ scripts/            Domain unit check (npm test)
 **Software**
 - Node.js 18+ (20 LTS recommended)
 - Supabase project (for live database & ESP32 pairing)
-- Arduino IDE / CLI + ESP32 board core 4.0+ (only needed if re-flashing; libraries: `RTClib`, `HX711`, `ArduinoJson` v7)
+- Arduino IDE / CLI + ESP32 board core 4.0+ (only needed if re-flashing; libraries: `RTClib`, `HX711`, `ArduinoJson` v7, `ESP32Servo`)
 
 **Hardware**
 - ESP32 DevKit flashed with `firmware/pawfeeder/pawfeeder.ino`
@@ -58,6 +57,7 @@ scripts/            Domain unit check (npm test)
 | HC-SR04 (`TRIG` / `ECHO`) | `GPIO 5` / `GPIO 18` | Use a 1k/2k voltage divider on `ECHO` (3.3V) |
 | HX711 (`DT` / `SCK`) | `GPIO 25` / `GPIO 26` | Bowl load cell |
 | RTC DS3231 (`SDA` / `SCL`) | `GPIO 21` / `GPIO 22` | I2C |
+| MG996R dropper servo (signal) | `GPIO 13` | Feeding actuator; dari rail 5V yang SAMA dengan ESP32 (satu sumber ≥3A, cabang ke servo + ESP32, bulk decoupling dekat servo), common GND |
 
 ## Getting Started
 
@@ -73,7 +73,14 @@ npm test
 Copy `.env.example` to `.env.local`.
 
 **Live mode (Supabase + ESP32):**
-1. Run `database/schema.sql` in the Supabase SQL Editor (or `database/migrate-reverse-pair.sql` if upgrading an existing database). Optionally run `database/seed.sql` for sample records.
+1. For a fresh database, run `database/schema.sql` in the Supabase SQL Editor (optionally `database/seed.sql` for sample records). If upgrading an existing database, run the migrations in order:
+   1. `database/migrate-pairing-code.sql` (if upgrading from pre-pairing-code schema)
+   2. `database/migrate-multi-device.sql`
+   3. `database/migrate-device-archive.sql`
+   4. `database/migrate-reverse-pair.sql`
+   5. `database/migrate-rate-limit.sql`
+   6. `database/migrate-reclassify-target.sql`
+   7. `database/migrate-v1.5.0.sql` — idempotent v1.0.0→v1.5.0 upgrade (schedule-links RPC, unpair, pair, RLS rate-limit); safe to re-run. Do NOT re-run steps 2–6 on an already-migrated DB (they abort on existing columns/rows).
 2. Make sure Email auth is enabled in Supabase Authentication.
 3. Fill in `.env.local` from *Project Settings -> API*:
 
@@ -117,8 +124,8 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 ## ESP32 Pairing Flow
 
 1. Sign in at `http://localhost:3000/login`, open **Devices / Perangkat**, and generate a **6-digit pairing code**.
-2. Power on the ESP32. Unpaired devices (or after holding `BOOT` for 5 seconds) blink rapidly and broadcast an open AP named `PawFeeder-XXXX`.
-3. Connect your phone to `PawFeeder-XXXX` (temporarily disable mobile data if the portal does not pop up) and open `http://192.168.4.1/`.
+2. Power on the ESP32. Unpaired devices (or after holding `BOOT` for 5 seconds) blink rapidly and broadcast an AP named `PawFeeder-XXXX` (password: `pawfeeder-setup`).
+3. Connect your phone to `PawFeeder-XXXX` using password `pawfeeder-setup` (temporarily disable mobile data if the portal does not pop up) and open `http://192.168.4.1/`.
 4. Select your 2.4 GHz WiFi, enter the WiFi password, the 6-digit pairing code, and the dashboard URL (`http://<HOST_IP>:3000` or your HTTPS production URL — HTTPS uses the built-in Mozilla CA bundle).
 5. Submit. Once connected and claimed, the status LED turns solid and the device appears online in the dashboard.
 
@@ -131,7 +138,13 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 - Slow blink (`1500 ms`): Offline, retrying WiFi
 
 **Serial Monitor (`115200 baud`)**
-- `p` - Clear NVS pairing config and re-enter AP mode
-- `t` - Tare HX711 scale and save offset to NVS
-- `c` - Calibrate HX711 against the `45.6 g` reference weight
-- `n` - Print a single sensor snapshot (weight, ultrasonic distance, RTC time)
+- `reset` - Clear NVS pairing config and re-enter AP mode
+- `t` / `tare` - Tare HX711 scale, save offset to NVS (skipped when the load cell is absent)
+- `c` / `calibrate` - Calibrate HX711 against the `25.1 g` reference weight
+- `n` / `ntp` - Force an NTP sync (also sets the DS3231)
+- `status` - Print WiFi, AP mode, device id, RTC, HX711, and NTP state
+- `help` - List available commands
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE) for the full text.

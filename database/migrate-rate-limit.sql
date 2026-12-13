@@ -1,9 +1,13 @@
+-- Urutan migrasi DB lama: (1) migrate-pairing-code.sql → (2) migrate-multi-device.sql
+--   → (3) migrate-device-archive.sql → (4) migrate-reverse-pair.sql
+--   → (5) migrate-rate-limit.sql → (6) migrate-reclassify-target.sql.
 -- Rate-limit lintas-instance untuk pairing (serverless-safe).
 create table if not exists public.pair_rate_limits (
   key text primary key,
   count int not null default 0,
   window_start timestamptz not null default now()
 );
+alter table public.pair_rate_limits enable row level security;
 
 create or replace function public.pair_rate_allow(p_key text, p_max int, p_window_min int)
 returns boolean language plpgsql security definer as $$
