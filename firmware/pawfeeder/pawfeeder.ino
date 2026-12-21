@@ -232,7 +232,12 @@ static int execHttp(HTTPClient& http, const String& method, const String& body,
   http.addHeader("Content-Type", "application/json");
   http.setTimeout(10000);
   int code = (strcmp(method.c_str(), "GET") == 0) ? http.GET() : http.sendRequest(method.c_str(), body);
-  if (outResponse) *outResponse = (code > 0) ? http.getString() : "";
+  if (code > 0) {
+    String resp = http.getString();
+    if (outResponse) *outResponse = resp;
+  } else if (outResponse) {
+    *outResponse = "";
+  }
   http.end();
   return code;
 }
@@ -776,6 +781,7 @@ void loop() {
 
   // Reconnect
   if (WiFi.status() != WL_CONNECTED) {
+    secure.stop();
     ntpSynced = false;
     lastNtpAttempt = 0;
     if (millis() - lastReconnect > RECONNECT_MS && savedSSID.length() > 0) {
