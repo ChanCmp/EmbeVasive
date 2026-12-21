@@ -58,8 +58,6 @@ PawFeeder automates dry kibble dispensing based on schedule and actual dispensed
 +------------------------+                             +-------------------------+                                       +--------------------------+
 ```
 
-> Editable black-and-white workflow diagram source: [system_workflow_pawfeeder.drawio](./system_workflow_pawfeeder.drawio).
-
 ---
 
 ## 2. Bill of Materials (BOM)
@@ -95,8 +93,6 @@ Phone Charger (5 V >= 2 A, USB-A to USB-C cable)
         │                                                              └── HX711  (3.3 V VCC)
         └── Common GND Rail (all module GNDs & capacitor negative lead must share GND)
 ```
-
-> Editable black-and-white wiring schematic source: [wiring_cat_feeder.drawio](./wiring_cat_feeder.drawio).
 
 ### 3.2 Power Specification & Protection Considerations
 1. **Servo Inrush/Stall Protection (`1000 µF 16 V` + `22 AWG`):** MG996R stall current reaches `1.5–2 A`. The servo is powered directly from the `5 V` rail (not from an ESP32 pin) via short `22 AWG` wire with a parallel **`1000 µF 16 V`** capacitor across `V+ / GND` to prevent `ESP_RST_BROWNOUT`.
