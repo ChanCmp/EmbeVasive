@@ -50,7 +50,7 @@
 #define REF_WEIGHT_G      25.1         // beban kalibrasi fisik (gram)
 #define DEFAULT_API_BASE_URL "http://192.168.1.10:3000"  // DEV LAN only — set api_url via portal for production
 #define SERVO_OPEN_MS           1200          // fallback open duration when HX711 unready
-#define SERVO_OPEN_ANGLE        45            // dropper open angle (deg); 0 = closed [hypothesis, bench test pending]
+#define SERVO_OPEN_ANGLE        80            // dropper open angle (deg); 0 = closed (45/65 deg bridged in bench)
 #define TARGET_FEED_G           15.0f         // target portion per feed (g)
 #define DISPENSE_EARLY_CUTOFF_G 1.5f          // in-flight overshoot compensation (g) [hypothesis]
 #define SERVO_MAX_OPEN_MS       6000          // safety cap if hopper empty/jammed
