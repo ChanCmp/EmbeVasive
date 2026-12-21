@@ -10,8 +10,8 @@ Major production release consolidating firmware offline resilience, weight-targe
 
 ## Changed & Fixed
 - **Per-minute schedule polling + NVS wear protection (`PF-M6`)**: replaced 15-minute `SCHED_FETCH_MS` polling with minute-of-day `lastSchedMinute` (`0..1439`) gate set before fetch, post-fetch `nowWib()` re-read (safe in NTP-only mode) before midnight `dayKey` rollover, reset to `-1` on pair/unpair, `Serial` log on non-200 fetch, and `memcmp` dirty-check so `saveSchedulesNvs()` writes only when schedules change.
-- **Offline & leftover hardening (`PF-B2`)**: live feeding POST now enqueues `401` responses into `offQueue` (incrementing `consecutiveUnauthorized`); leftover `PATCH` clears `pending[]` only on terminal codes (`200`, `400`, `404`) and retries on `<=0`, `>=500`, or `401`.
-- **Hopper calibration (`PF-B3`)**: updated `HOPPER_EMPTY_CM` from `20.0f` to `18.2f` matching measured physical tank height.
+- **Offline & leftover hardening**: live feeding POST now enqueues `401` responses into `offQueue` (incrementing `consecutiveUnauthorized`); leftover `PATCH` clears `pending[]` only on terminal codes (`200`, `400`, `404`) and retries on `<=0`, `>=500`, or `401`.
+- **Hopper calibration value**: updated `HOPPER_EMPTY_CM` from `20.0f` to `18.2f` matching measured physical tank height.
 - **Production default API URL**: updated `DEFAULT_API_BASE_URL` to `https://pawfeeder-ten.vercel.app`.
 
 ## Verification & Known Scope
