@@ -111,10 +111,30 @@ export async function deviceWithView(dev, pet) {
   };
 }
 
-export async function deviceWithPetView(userId, deviceId, { requirePet = false } = {}) {
+export async function deviceWithPetView(userId, deviceId) {
   const dev = await ownedDeviceOrFail(userId, deviceId);
   const pet = await getCurrentPet(dev.id);
-  if (!pet && requirePet) fail('Pet belum terdaftar. Jalankan database/seed.sql.', 404);
   return { dev: await deviceWithView(dev, pet), pet };
+}
+
+export const PET_PHOTO_BUCKET = 'pet-photos';
+
+/** URL publik → path file di bucket pet-photos (null jika bukan file dari bucket ini). */
+export function storagePath(url) {
+  const marker = `/storage/v1/object/public/${PET_PHOTO_BUCKET}/`;
+  const i = url ? url.indexOf(marker) : -1;
+  return i === -1 ? null : decodeURIComponent(url.slice(i + marker.length).split('?')[0]);
+}
+
+/** Hapus file foto pet dari bucket (best-effort); true jika terhapus atau bukan dari bucket. */
+export async function removePetPhoto(url, db = getServiceClient(), label = 'foto pet') {
+  const path = storagePath(url);
+  if (!path) return true;
+  const { error } = await db.storage.from(PET_PHOTO_BUCKET).remove([path]);
+  if (error) {
+    console.warn(`[api] gagal hapus ${label}`, path, error.message);
+    return false;
+  }
+  return true;
 }
 

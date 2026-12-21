@@ -4,30 +4,11 @@
 // Threshold baru hanya berlaku untuk sesi makan berikutnya — status lama tidak dihitung ulang.
 import { getCurrentUser, getCurrentPet, getServiceClient } from '@/backend/supabase';
 import { fail, handle, json, readJson, requireId, requireInt, requireText } from '@/backend/http';
-import { ownedDeviceOrFail, q } from '@/backend/data';
+import { ownedDeviceOrFail, q, removePetPhoto } from '@/backend/data';
 
 function deviceIdFromParams(req) {
   const raw = new URL(req.url).searchParams.get('device_id');
   return requireId(raw);
-}
-const BUCKET = 'pet-photos';
-
-/** URL publik → path file di bucket (null jika bukan file dari bucket ini). */
-function storagePath(url) {
-  const marker = `/storage/v1/object/public/${BUCKET}/`;
-  const i = url ? url.indexOf(marker) : -1;
-  return i === -1 ? null : decodeURIComponent(url.slice(i + marker.length).split('?')[0]);
-}
-
-async function removePhotoFile(url) {
-  const path = storagePath(url);
-  if (!path) return true; // URL bukan dari bucket kita — tak perlu dihapus
-  const { error } = await getServiceClient().storage.from(BUCKET).remove([path]);
-  if (error) {
-    console.warn('[api] gagal hapus foto pet', path, error.message);
-    return false;
-  }
-  return true;
 }
 
 // DELETE /api/pet?device_id=N  → hapus profil pet beserta foto; riwayat makan hilang (cascade); perangkat tetap terhubung
@@ -42,7 +23,7 @@ export const DELETE = handle(async (req) => {
   await q(getServiceClient().from('pets').delete().eq('id', pet.id));
 
   const warnings = [];
-  if (pet.photo_url && !(await removePhotoFile(pet.photo_url))) {
+  if (pet.photo_url && !(await removePetPhoto(pet.photo_url))) {
     warnings.push('Foto pet gagal dihapus di bucket — hapus manual dari Supabase Storage.');
   }
   return json({ ok: true, warnings });

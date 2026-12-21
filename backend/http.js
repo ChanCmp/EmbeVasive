@@ -85,7 +85,7 @@ export function requireDeviceIds(v, field = 'device_ids') {
 }
 
 /** Kode error Postgres yang sering muncul */
-export const PG = { UNIQUE: '23505', CHECK: '23514' };
+export const PG = { UNIQUE: '23505' };
 
 /** Token pairing reverse-claim: 6 digit angka (strip spasi/tanda hubung). */
 export function requirePairToken(v, field = 'pairing_token') {

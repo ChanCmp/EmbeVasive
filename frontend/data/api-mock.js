@@ -1,5 +1,5 @@
 /* Implementasi data MOCK (tanpa database). Aktif bila NEXT_PUBLIC_USE_MOCK=true.
-   Nama & bentuk fungsi sama persis dengan lib/data/api-supabase.js. */
+   Nama & bentuk fungsi sama persis dengan frontend/data/api-supabase.js. */
 import { getDB as getMockDB } from './mock-data';
 import { classifyAll, currentBaseline } from '@/shared/domain/severity';
 import { buildNotifications, deviceView } from '@/shared/domain/derive';
@@ -213,11 +213,12 @@ export async function markAllRead(ids) { addReadIds(ids); return delay(true, 20)
 /** Realtime mock: berat bowl bergetar sedikit tiap 5 detik (noise load cell). */
 export function subscribe(cb) {
   const t = setInterval(() => {
-    const dev = getDB().devices[0];
-    const noise = (Math.random() - 0.5) * 0.6;
-    const w = Math.max(0, Math.round(((dev.bowl_weight_g ?? 0) + noise) * 10) / 10);
-    dev.bowl_read_at = new Date().toISOString();
-    cb({ type: 'bowl_weight', device_id: dev.id, value: w, at: dev.bowl_read_at });
+    for (const dev of getDB().devices) {
+      const noise = (Math.random() - 0.5) * 0.6;
+      const w = Math.max(0, Math.round(((dev.bowl_weight_g ?? 0) + noise) * 10) / 10);
+      dev.bowl_read_at = new Date().toISOString();
+      cb({ type: 'bowl_weight', device_id: dev.id, value: w, at: dev.bowl_read_at });
+    }
   }, 5000);
   return () => clearInterval(t);
 }

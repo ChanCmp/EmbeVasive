@@ -4,7 +4,7 @@
    berbeda, laporan severity di frontend tidak akan sinkron dengan DB.
    Jalankan: npm test
    Catatan: script ini TIDAK menjalankan SQL (tidak ada Postgres di dev env).
-   Indexinya adalah input deterministik, bukan mock komplit. */
+   Indeksnya adalah input deterministik, bukan mock komplit. */
 import { classifyAll, currentBaseline } from '../shared/domain/severity.js';
 
 let failed = 0;

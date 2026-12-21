@@ -1,7 +1,7 @@
 // POST /api/device/pair-token  body: {}
 //   Buat token pairing 6 digit sementara (10 menit, sekali pakai) milik user
 //   terautentikasi. Token dipakai oleh ESP32 saat Reverse-Claim — backend
-//   mengembalikan api_key ke ESP32 setelah perangkat berhasil ditembak/pasangkan.
+//   mengembalikan api_key ke ESP32 setelah perangkat berhasil dipasangkan.
 // Auth: Bearer JWT user. Tidak ada body; token dibuat baru (token lama
 // milik user yang belum terpakai dibuang dulu).
 import { randomInt } from 'node:crypto';

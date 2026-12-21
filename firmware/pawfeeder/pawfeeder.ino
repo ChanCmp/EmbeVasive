@@ -1,8 +1,7 @@
 /* PawFeeder — Unified Production Firmware
    Captive portal + Reverse-Claim + NVS + BOOT reset + LED status + heartbeat.
 
-   Repo convention: firmware/demo/demo.cpp is UNTOUCHED. This sketch supersedes
-   provision.cpp / net_test.cpp for production. demo.cpp remains as a reference.
+   Repo convention: firmware/demo/demo.cpp is UNTOUCHED and remains as a reference.
 
   Honest scope:
    - WiFi provisioning wizard (AP mode + captive portal)
@@ -11,7 +10,7 @@
    - Feeding cycle: schedule cache + servo dropper + POST/PATCH feedings
    - Telemetry: bowl weight (HX711) + hopper pct (HC-SR04) in heartbeat
    - TLS verification uses ESP32 Core's built-in Mozilla CA bundle
-     (NetworkClientSecure.useBuiltinCACertBundle) for HTTPS; plain HTTP is
+     (WiFiClientSecure.useBuiltinCACertBundle) for HTTPS; plain HTTP is
      still permitted for local LAN demos.
 */
 
@@ -161,6 +160,8 @@ void clearPairingConfig() {
   consecutiveUnauthorized = 0;
   nScheds = 0; lastSchedMinute = -1;
   offHead = 0; offCount = 0; offNextTry = 0;
+  for (int i = 0; i < MAX_SCHEDS; i++) { pending[i].id = -1; dispensedIds[i] = -1; }
+  dispensedDay = -1;
   secure.stop();
   WiFi.disconnect(true, true);
   ntpSynced = false;
@@ -194,16 +195,11 @@ void updateStatusLed() {
   else if (WiFi.status() == WL_CONNECTED) mode = LED_CONNECT;
   else mode = LED_OFFLINE;
 
-  unsigned long interval = 150;
-  if (mode == LED_AP) interval = 150;
-  else if (mode == LED_CONNECT) interval = 400;
-  else if (mode == LED_ONLINE) interval = 0;   // solid
-  else interval = 1500;
-
   if (mode == LED_ONLINE) {
     if (!ledOn) { digitalWrite(STATUS_LED_PIN, HIGH); ledOn = true; }
     return;
   }
+  unsigned long interval = (mode == LED_AP) ? 150 : (mode == LED_CONNECT) ? 400 : 1500;
   if (millis() - lastLedToggle >= interval) {
     ledOn = !ledOn;
     digitalWrite(STATUS_LED_PIN, ledOn ? HIGH : LOW);
@@ -310,6 +306,7 @@ bool claimToBackend(const String& apiUrl, const String& token, const String& har
 
 // ------------------------------------------------ AP provisioning
 void enterProvisioningMode() {
+  if (apMode) return;
   apMode = true;
   exitAt = 0;
   String apSsid = getApSsid();
@@ -673,7 +670,7 @@ void runFeedingCycle() {
   for (int i = 0; i < nScheds; i++) {
     bool done = false;
     for (int j = 0; j < MAX_SCHEDS; j++) if (dispensedIds[j] == scheds[i].id) { done = true; break; }
-    if (done || minute != scheds[i].minute) continue; // fire hanya di menit persis slot (anti double-dispense pasca reboot)
+    if (done || minute != scheds[i].minute) continue; // fire hanya di menit persis slot (anti double-dispense di RAM dalam boot/hari yang sama)
     for (int j = 0; j < MAX_SCHEDS; j++) if (dispensedIds[j] < 0) { dispensedIds[j] = scheds[i].id; break; }
     float before = bowlWeight();
     feederServo.write(SERVO_OPEN_ANGLE);

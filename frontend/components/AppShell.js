@@ -11,6 +11,7 @@ import ConnectDeviceView from './views/ConnectDeviceView';
 import { changePassword, getNotifications, getSession, signOut, subscribe, uploadPetPhoto } from '@/frontend/data/api';
 import { PHOTO_TYPES, resizeImage } from '@/frontend/utils/photo';
 import { clearReadIds } from '@/frontend/utils/read-state';
+import { LANG_KEY } from '../utils/i18n';
 
 const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -31,7 +32,6 @@ const THEME_LABEL = {
   dark: ['moon', { id: 'Tema: gelap', en: 'Theme: dark' }],
 };
 const THEME_KEY = 'petfeeder.theme';
-const LANG_KEY = 'petfeeder.lang';
 const DEVICE_KEY = 'petfeeder.activeDevice';
 const USER_AVATAR_KEY = 'petfeeder.userAvatar';
 
@@ -111,9 +111,7 @@ export default function AppShell({ children }) {
     return () => { alive = false; };
   }, [deviceId, version, pathname]);
 
-  // realtime: mock mengirim berat bowl; Supabase mengirim "refresh" saat feedings/devices berubah
   useEffect(() => { deviceIdRef.current = deviceId; setLive(null); }, [deviceId]);
-
   // realtime: mock mengirim berat bowl; Supabase mengirim "refresh" saat feedings/devices berubah
   useEffect(() => subscribe((msg) => {
     if (msg.type === 'bowl_weight' && msg.device_id === deviceIdRef.current) setLive({ bowl: msg.value, at: msg.at });

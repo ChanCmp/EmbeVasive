@@ -57,7 +57,8 @@ begin
       v_drop := round(v_drop, 1);
     end if;
 
-    if v_status = 'normal' then
+    if (case when p_feeding_id is not null and v_f.id <> p_feeding_id and v_f.status is not null
+             then v_f.status else v_status end) = 'normal' then
       v_normals := v_normals || v_consumed;
     end if;
 

@@ -24,7 +24,7 @@ export function deviceView(dev, feedings) {
   const remaining = Math.max(0, dev.hopper_capacity_g - sinceRefill);
   const estPct = (remaining / dev.hopper_capacity_g) * 100;
   // rata-rata per hari sepanjang rentang SESUAINYA — kalau hanya ada 2 sesi dalam 2 hari
-  // terakhir, jangan bagianya 7 (days_left meleset tinggi)
+  // terakhir, jangan dibaginya 7 (days_left meleset tinggi)
   const weekAgo = Date.now() - 7 * DAY;
   const window = feedings.filter((f) => new Date(f.scheduled_at).getTime() >= weekAgo);
   let dailyUse = 0;
