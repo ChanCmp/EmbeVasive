@@ -16,5 +16,5 @@ Major production release consolidating firmware offline resilience, weight-targe
 
 ## Verification & Known Scope
 - Verified locally: `npm test` PASS, `npm run lint` PASS (51 `.js` files), `npm run build` PASS (Next.js 16.4.6 Turbopack), `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/pawfeeder` PASS.
-- Firmware usage: Flash `1,287,163 / 1,310,720 bytes (98%)` (~23.5 KB headroom); RAM `54,836 / 327,680 bytes (16%)`.
+- Firmware usage: Flash `1,287,199 / 1,310,720 bytes (98%)` (~23.5 KB headroom); RAM `54,836 / 327,680 bytes (16%)`.
 - Pending hardware/E2E gates: `PF-B1` (3–5× repeatability at 80°), `PF-B2` (physical offline cold-boot/FIFO bench), `PF-B3` (`empty_burst20` ultrasonic check), `PF-B4` (single-supply USB-C test), `PF-B5` (live E2E on `pawfeeder-ten.vercel.app`).
