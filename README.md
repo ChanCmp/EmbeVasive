@@ -57,7 +57,7 @@ scripts/            Domain unit check (npm test)
 | HC-SR04 (`TRIG` / `ECHO`) | `GPIO 5` / `GPIO 18` | Use a 1k/2k voltage divider on `ECHO` (3.3V) |
 | HX711 (`DT` / `SCK`) | `GPIO 25` / `GPIO 26` | Bowl load cell |
 | RTC DS3231 (`SDA` / `SCL`) | `GPIO 21` / `GPIO 22` | I2C |
-| MG996R dropper servo (signal) | `GPIO 13` | Feeding actuator; dari rail 5V yang SAMA dengan ESP32 (satu sumber ≥3A, cabang ke servo + ESP32, bulk decoupling dekat servo), common GND |
+| MG996R dropper servo (signal) | `GPIO 13` | Feeding actuator; dari rail 5V yang SAMA dengan ESP32 (satu sumber, common GND, bulk decoupling dekat servo). **PROVISIONAL (belum dites):** jalur baru charger → USB-C onboard → pin 5V devkit; rating jalur arus board/USB-C belum diverifikasi. Angka ≥2A berasal dari konfigurasi breakout lama; rekomendasi ≥3A karena stall servo 1,5–2A plus beban WiFi ESP32 |
 
 ## Getting Started
 
@@ -144,6 +144,9 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 - `n` / `ntp` - Force an NTP sync (also sets the DS3231)
 - `status` - Print WiFi, AP mode, device id, RTC, HX711, and NTP state
 - `help` - List available commands
+
+**Power & Sampling Mapping**
+- [Power & Mapping Sampling](3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md) — single-source 5V USB-C architecture, servo/HC-SR04 wiring, and the embedded ↔ pervasive sampling contract.
 
 ## License
 
