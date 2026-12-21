@@ -101,7 +101,7 @@ Phone Charger (5 V >= 2 A, USB-A to USB-C cable)
 3. **`3.3 V` Supply for DS3231 & HX711:** Current draw is `< 5 mA`, well within the ESP32 onboard `3V3` regulator limit, with native `3.3 V` logic levels.
 4. **`Common GND` & `VIN Jumper` Rule:** All modules must share one `Common GND`. **Never plug in a laptop USB cable while the `5 V` breakout charger is connected** with the `VIN` jumper installed (prevents back-feeding).
 
-### 3.3 Complete ESP32 Pinout Map (`pawfeeder.ino` L34–L43)
+### 3.3 Complete ESP32 Pinout Map (`pawfeeder.ino` L33–L41)
 
 | Module | Module Pin | ESP32 Pin | Power Supply | Notes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -152,15 +152,16 @@ Primary file: [`firmware/pawfeeder/pawfeeder.ino`](../firmware/pawfeeder/pawfeed
 
 | Function | Line | Responsibility |
 | :--- | :-: | :--- |
-| `setup()` | `L693` | Initializes Serial (`115200`), I2C DS3231, HX711, Servo (`D13`), HC-SR04 pins, LED & `BOOT` button, enables `secure.useBuiltinCACertBundle()` (TLS HTTPS), then calls `loadConfig()`. |
-| `loop()` | `L744` | Checks `BOOT ≥ 5 s` (`L747`), updates LED pattern, serves Captive Portal in AP mode, or runs `runFeedingCycle()` and `30 s` heartbeat (`L802`). |
-| `loadConfig()` / `saveConfig()` / `clearPairingConfig()` | `L100` / `L121` / `L137` | Reads/writes/clears **ESP32 NVS (`Preferences`)**. Namespace `"pawfeeder"` stores `ssid`, `pass`, `api_key`, `api_url`, `device_id`; namespace `"calib"` stores HX711 `offset` & `scale`. |
-| `enterProvisioningMode()` / `portalPairPost()` / `claimToBackend()` | `L292` / `L425` / `L259` | Starts AP `PawFeeder-XXXX` (password `pawfeeder-setup`) + Captive Portal `192.168.4.1`, tests Wi-Fi connection, then sends `POST /api/device/pair` (6-digit code + MAC) → saves `api_key`. |
-| `bowlWeight()` / `hopperPct()` | `L539` / `L545` | `bowlWeight()` reads grams from HX711. `hopperPct()` reads HC-SR04 (20-sample median × `65 ms` in a static array) and converts distance in cm to stock percentage. |
-| `fetchSchedules()` | `L519` | Calls `GET /api/device/schedules` (`X-Device-Key`, max **8 active schedules**) and persists them to NVS Flash for offline execution. |
-| `runFeedingCycle()` | `L565` | Checks DS3231 time → reads `before` → opens servo `0° → 80°` until target `15 g` (max `6 s` safety cap) → closes `0°` → `1 s` settle delay → reads `after` → `POST /api/device/feedings`. At **+30 minutes** (`L625`), weighs leftovers → `PATCH /api/device/feedings/{id}`. |
-| `updateStatusLed()` | `L170` | 4 `GPIO 2` blink patterns: `150 ms` (AP), `400 ms` (connecting Wi-Fi), solid on (Online), `1500 ms` (Offline). |
-| `handleCommand()` | `L653` | Serial Monitor command parser: `t`/`tare`, `c`/`calibrate`, `n`/`ntp`, `status`, `reset`, `help`. |
+| `setup()` | `L811` | Initializes Serial (`115200`), I2C DS3231, HX711, Servo (`D13`), HC-SR04 pins, LED & `BOOT` button, enables `secure.useBuiltinCACertBundle()` (TLS HTTPS), then calls `loadConfig()`. |
+| `loop()` | `L863` | Checks `BOOT ≥ 5 s` (`L866`), updates LED pattern, serves Captive Portal in AP mode, or runs `runFeedingCycle()` and `30 s` heartbeat (`L917`). |
+| `loadConfig()` / `saveConfig()` / `clearPairingConfig()` | `L114` / `L135` / `L151` | Reads/writes/clears **ESP32 NVS (`Preferences`)**. Namespace `"pawfeeder"` stores `ssid`, `pass`, `api_key`, `api_url`, `device_id`; namespace `"calib"` stores HX711 `offset` & `scale`. |
+| `enterProvisioningMode()` / `portalPairPost()` / `claimToBackend()` | `L308` / `L442` / `L275` | Starts AP `PawFeeder-XXXX` (password `pawfeeder-setup`) + Captive Portal `192.168.4.1`, tests Wi-Fi connection, then sends `POST /api/device/pair` (6-digit code + MAC) → saves `api_key`. |
+| `bowlWeight()` / `hopperPct()` | `L617` / `L623` | `bowlWeight()` reads grams from HX711. `hopperPct()` reads HC-SR04 (20-sample median × `65 ms` in a static array) and converts distance in cm to stock percentage. |
+| `fetchSchedules()` | `L560` | Calls `GET /api/device/schedules` (`X-Device-Key`, max **8 active schedules**) and persists them to NVS Flash for offline execution. |
+| `enqueueOfflineFeed()` / `flushOfflineQueue()` | `L586` / `L597` | Buffers unsent feeding sessions into the 16-slot RAM FIFO when offline and replays them sequentially on reconnect (`201` / `409` pops entry). |
+| `runFeedingCycle()` | `L653` | Checks DS3231 time → reads `before` → opens servo `0° → 80°` until target `15 g` (max `6 s` safety cap) → closes `0°` → `1 s` settle delay → reads `after` → `POST /api/device/feedings`. At **+30 minutes** (`L732`), weighs leftovers → `PATCH /api/device/feedings/{id}`. |
+| `updateStatusLed()` | `L191` | 4 `GPIO 2` blink patterns: `150 ms` (AP), `400 ms` (connecting Wi-Fi), solid on (Online), `1500 ms` (Offline). |
+| `handleCommand()` | `L771` | Serial Monitor command parser: `t`/`tare`, `c`/`calibrate`, `n`/`ntp`, `status`, `reset`, `help`. |
 
 ### 5.2 Single-Buffer Design (*16-Slot Offline Buffer*) & Design Constraints
 - **Why only one buffer:** Every sensor path (`HX711`, `HC-SR04`, `DS3231`) has a single consumer with matched rates on the ESP32; buffering is only needed at the **ESP32 → Wi-Fi** boundary.
