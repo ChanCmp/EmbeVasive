@@ -36,10 +36,15 @@ alter table public.schedule_device enable row level security;
 -- 2. backfill user_id pada feeding_schedule
 alter table public.feeding_schedule add column if not exists user_id uuid references public.users (id) on delete cascade;
 
-update public.feeding_schedule f
-set user_id = d.user_id
-from public.devices d
-where f.device_id = d.id;
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'feeding_schedule' and column_name = 'device_id'
+  ) then
+    execute 'update public.feeding_schedule f set user_id = d.user_id from public.devices d where f.device_id = d.id';
+  end if;
+end $$;
 
 do $$
 begin
@@ -50,23 +55,32 @@ end $$;
 alter table public.feeding_schedule alter column user_id set not null;
 
 -- 3. dedupe (user_id, feed_time) + backfill links
-create temporary table tmp_canonical on commit drop as
-select f.user_id, f.feed_time, min(f.id) as canonical_id
-from public.feeding_schedule f
-group by f.user_id, f.feed_time;
-
-insert into public.schedule_device (schedule_id, device_id)
-select c.canonical_id, f.device_id
-from tmp_canonical c
-join public.feeding_schedule f on f.user_id = c.user_id and f.feed_time = c.feed_time
-order by c.user_id, c.feed_time, f.id
-on conflict (device_id, schedule_id) do nothing;
-
-delete from public.feeding_schedule s
-where s.id != (
-  select min(id) from public.feeding_schedule f
-  where f.user_id = s.user_id and f.feed_time = s.feed_time
-);
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'feeding_schedule' and column_name = 'device_id'
+  ) then
+    execute $q$
+      with canonical as (
+        select f.user_id, f.feed_time, min(f.id) as canonical_id
+        from public.feeding_schedule f
+        group by f.user_id, f.feed_time
+      )
+      insert into public.schedule_device (schedule_id, device_id)
+      select c.canonical_id, f.device_id
+      from canonical c
+      join public.feeding_schedule f on f.user_id = c.user_id and f.feed_time = c.feed_time
+      order by c.user_id, c.feed_time, f.id
+      on conflict (device_id, schedule_id) do nothing
+    $q$;
+    delete from public.feeding_schedule s
+    where s.id != (
+      select min(id) from public.feeding_schedule f
+      where f.user_id = s.user_id and f.feed_time = s.feed_time
+    );
+  end if;
+end $$;
 
 create unique index if not exists feeding_schedule_user_feed_time_key
   on public.feeding_schedule (user_id, feed_time);
