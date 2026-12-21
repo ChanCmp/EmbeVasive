@@ -4,7 +4,7 @@
    Repo convention: firmware/demo/demo.cpp is UNTOUCHED. This sketch supersedes
    provision.cpp / net_test.cpp for production. demo.cpp remains as a reference.
 
-   Honest scope (NOT a feeding cycle):
+  Honest scope:
    - WiFi provisioning wizard (AP mode + captive portal)
    - Reverse-claim via backend API (api_key delivered by backend over HTTPS POST)
    - Heartbeat upload to backend (/api/device/readings)
@@ -52,6 +52,7 @@
 #define SERVO_OPEN_MS    1200          // dropper open duration per feed
 #define SCHED_FETCH_MS    (15 * 60000UL)  // schedule cache refresh
 #define LEFTOVER_WAIT_MS  (30 * 60000UL)  // pet feeding window before leftover PATCH
+#define MAX_SCHEDS       8
 #define HOPPER_FULL_CM    5.0f
 #define HOPPER_EMPTY_CM   20.0f
 
@@ -61,6 +62,8 @@ HX711 scale;
 Preferences prefs;
 WebServer server(80);
 DNSServer dnsServer;
+WiFiClientSecure secure;
+HTTPClient http;
 
 bool rtcOk = false;
 bool apMode = false;
@@ -82,13 +85,13 @@ unsigned long lastLedToggle = 0;
 int consecutiveUnauthorized = 0;
 Servo feederServo;
 struct SchedSlot { int32_t id; int minute; };
-SchedSlot scheds[8];
+SchedSlot scheds[MAX_SCHEDS];
 int nScheds = 0;
 unsigned long lastSchedFetch = 0;
-bool dispensedToday[8] = {false};
+int32_t dispensedIds[MAX_SCHEDS];  // id jadwal yang sudah di-fire hari itu (sentinel -1)
 int dispensedDay = -1;
-int32_t pendingFeedId = -1;
-unsigned long pendingFeedAt = 0;
+struct PendingFeed { int32_t id; unsigned long at; unsigned long nextTry; float before; float dispensed; };
+PendingFeed pending[MAX_SCHEDS];   // id == -1 = slot bebas
 bool rtcTimeValid = false;         // RTC present && !lostPower, atau sudah di-set dari NTP
 
 enum LedMode { LED_AP, LED_CONNECT, LED_ONLINE, LED_OFFLINE };
@@ -117,6 +120,7 @@ bool loadConfig() {
 
 void saveConfig(const String& ssid, const String& pass, const String& apiKey,
                 const String& apiUrl, int32_t deviceId) {
+  secure.stop(); // host/api_url bisa berubah — jangan reuse TLS session lama
   prefs.begin("pawfeeder", false);
   prefs.putString("ssid", ssid);
   prefs.putString("pass", pass);
@@ -137,6 +141,7 @@ void clearPairingConfig() {
   savedSSID = ""; savedPass = ""; savedApiKey = "";
   savedApiUrl = DEFAULT_API_BASE_URL; savedDeviceId = -1;
   consecutiveUnauthorized = 0;
+  secure.stop();
   WiFi.disconnect(true, true);
   ntpSynced = false;
   Serial.println("Config cleared (api_key, ssid, pass, device_id)");
@@ -192,6 +197,7 @@ bool connectSta(const String& ssid, const String& pass, unsigned long timeoutMs,
   WiFi.begin(ssid.c_str(), pass.c_str());
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
+    esp_task_wdt_reset();
     delay(500);
   }
   return WiFi.status() == WL_CONNECTED;
@@ -233,16 +239,13 @@ static int execHttp(HTTPClient& http, const String& method, const String& body,
 
 void httpRequest(const String& url, const String& method, const String& body,
                  int* outCode, String* outResponse, const String& apiKey) {
-  HTTPClient http;
   int code = -1;
   if (url.startsWith("https://")) {
-    WiFiClientSecure secure;
-    secure.useBuiltinCACertBundle();
-    secure.setHandshakeTimeout(10);
     if (http.begin(secure, url)) code = execHttp(http, method, body, apiKey, outResponse);
   } else {
+    HTTPClient plainHttp;
     WiFiClient plain;
-    if (http.begin(plain, url)) code = execHttp(http, method, body, apiKey, outResponse);
+    if (plainHttp.begin(plain, url)) code = execHttp(plainHttp, method, body, apiKey, outResponse);
   }
   if (outCode) *outCode = code;
 }
@@ -250,6 +253,7 @@ void httpRequest(const String& url, const String& method, const String& body,
 // ------------------------------------------------ claim to backend
 bool claimToBackend(const String& apiUrl, const String& token, const String& hardwareId,
                    String& outApiKey, int32_t& outDeviceId, String& outError) {
+  esp_task_wdt_reset();
   if (WiFi.status() != WL_CONNECTED) { outError = "Tidak terhubung ke WiFi"; return false; }
 
   String body = "{\"pairing_token\":\"" + token + "\",\"hardware_id\":\"" + hardwareId + "\"}";
@@ -514,20 +518,23 @@ void fetchSchedules() {
   if (code != 200) return;
   JsonDocument doc;
   if (deserializeJson(doc, response)) return;
-  for (JsonObject o : doc.as<JsonArray>()) {
-    if (nScheds >= 8) break;
+  JsonArray arr = doc.as<JsonArray>();
+  for (JsonObject o : arr) {
+    if (nScheds >= MAX_SCHEDS) break;
     String ft = o["feed_time"].as<String>();  // "HH:MM"
     int sep = ft.indexOf(':');
     if (sep <= 0) continue;
     scheds[nScheds] = { o["id"].as<int32_t>(), ft.substring(0, sep).toInt() * 60 + ft.substring(sep + 1).toInt() };
     nScheds++;
   }
+  if (arr.size() > (size_t)MAX_SCHEDS) Serial.printf("Schedules truncated: %u > %d\n", arr.size(), MAX_SCHEDS);
   Serial.printf("Schedules cached: %d\n", nScheds);
 }
 
 float bowlWeight() {
-  if (!scale.is_ready()) return -1;
-  return scale.get_units(3);
+  if (!scale.is_ready()) return NAN;
+  float v = scale.get_units(3);
+  return isnan(v) ? NAN : max(0.0f, v);
 }
 
 float hopperPct() {
@@ -556,7 +563,7 @@ void runFeedingCycle() {
   int dayKey = t.year() * 10000 + t.month() * 100 + t.day();
   if (dayKey != dispensedDay) {
     dispensedDay = dayKey;
-    for (int i = 0; i < 8; i++) dispensedToday[i] = false;
+    for (int i = 0; i < MAX_SCHEDS; i++) dispensedIds[i] = -1;
   }
   if (WiFi.status() == WL_CONNECTED && savedApiKey.length() > 0 &&
       (lastSchedFetch == 0 || millis() - lastSchedFetch >= SCHED_FETCH_MS)) {
@@ -565,12 +572,20 @@ void runFeedingCycle() {
   }
   int minute = t.hour() * 60 + t.minute();
   for (int i = 0; i < nScheds; i++) {
-    if (dispensedToday[i] || minute != scheds[i].minute) continue; // fire hanya di menit persis slot (anti double-dispense pasca reboot)
-    dispensedToday[i] = true;
+    bool done = false;
+    for (int j = 0; j < MAX_SCHEDS; j++) if (dispensedIds[j] == scheds[i].id) { done = true; break; }
+    if (done || minute != scheds[i].minute) continue; // fire hanya di menit persis slot (anti double-dispense pasca reboot)
+    for (int j = 0; j < MAX_SCHEDS; j++) if (dispensedIds[j] < 0) { dispensedIds[j] = scheds[i].id; break; }
     float before = bowlWeight();
     feederServo.write(90); delay(SERVO_OPEN_MS); feederServo.write(0);
     float after = bowlWeight();
-    float dispensed = (before >= 0 && after >= 0) ? max(0.0f, after - before) : 20.0f;
+    float dispensed;
+    if (!isnan(before) && !isnan(after)) {
+      dispensed = max(0.0f, after - before);
+    } else {
+      dispensed = 20.0f;
+      Serial.println("Feed: HX711 unready, dispensed_g fallback 20.0g (unmeasured)");
+    }
     String body = String("{\"schedule_id\":") + scheds[i].id
                 + ",\"scheduled_at\":\"" + isoWib(t)
                 + "\",\"dispensed_g\":" + String(dispensed, 1) + "}";
@@ -580,21 +595,33 @@ void runFeedingCycle() {
     if (code == 201) {
       JsonDocument doc;
       if (!deserializeJson(doc, response)) {
-        pendingFeedId = doc["id"].as<int32_t>();
-        pendingFeedAt = millis() + LEFTOVER_WAIT_MS;
+        int32_t fid = doc["id"].as<int32_t>();
+        if (isnan(before)) {
+          Serial.printf("Feed %d: no before measurement, skipping leftover tracking\n", fid);
+        } else {
+          int slot = -1, oldest = 0;
+          for (int j = 0; j < MAX_SCHEDS; j++) {
+            if (pending[j].id < 0 && slot < 0) slot = j;
+            if (pending[j].at < pending[oldest].at) oldest = j;
+          }
+          if (slot < 0) { slot = oldest; Serial.printf("Pending buffer full, evicting feed %d\n", pending[oldest].id); }
+          pending[slot] = { fid, millis(), 0, before, dispensed };
+        }
       }
     }
   }
-  if (pendingFeedId >= 0 && (int32_t)(millis() - pendingFeedAt) >= 0) {
-    int32_t id = pendingFeedId;
-    pendingFeedId = -1;
+  for (int j = 0; j < MAX_SCHEDS; j++) {
+    if (pending[j].id < 0 || millis() - pending[j].at < LEFTOVER_WAIT_MS) continue;
+    if (pending[j].nextTry != 0 && (int32_t)(millis() - pending[j].nextTry) < 0) continue;
     float w = bowlWeight();
-    if (w >= 0) {
-      int code = 0;
-      httpRequest(savedApiUrl + "/api/device/feedings/" + String(id), "PATCH",
-                  String("{\"leftover_g\":") + String(w, 1) + "}", &code, nullptr, savedApiKey);
-      Serial.printf("Leftover PATCH %d -> %d\n", id, code);
-    }
+    if (isnan(w)) { pending[j].nextTry = millis() + 60000UL; continue; }
+    float leftover = constrain(max(0.0f, w - pending[j].before), 0.0f, pending[j].dispensed);
+    int code = 0;
+    httpRequest(savedApiUrl + "/api/device/feedings/" + String(pending[j].id), "PATCH",
+                String("{\"leftover_g\":") + String(leftover, 1) + "}", &code, nullptr, savedApiKey);
+    Serial.printf("Leftover PATCH %d -> %d\n", pending[j].id, code);
+    if (code > 0) pending[j].id = -1;
+    else pending[j].nextTry = millis() + 60000UL;
   }
 }
 
@@ -603,7 +630,7 @@ String buildReadingBody() {
   float h = hopperPct();
   String body = "{";
   bool any = false;
-  if (w >= 0) { body += "\"bowl_weight_g\":" + String(w, 1); any = true; }
+  if (!isnan(w)) { body += "\"bowl_weight_g\":" + String(w, 1); any = true; }
   if (h >= 0) { if (any) body += ","; body += "\"hopper_level_pct\":" + String(h, 0); any = true; }
   body += "}";
   return any ? body : String("{}");
@@ -667,6 +694,11 @@ void setup() {
   esp_task_wdt_config_t wdtCfg = { .timeout_ms = 30000, .idle_core_mask = 0, .trigger_panic = true };
   esp_task_wdt_reconfigure(&wdtCfg);
   esp_task_wdt_add(NULL);
+
+  secure.useBuiltinCACertBundle();
+  secure.setHandshakeTimeout(10);
+  http.setReuse(true);
+  for (int i = 0; i < MAX_SCHEDS; i++) pending[i].id = -1;
 
   pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
   pinMode(STATUS_LED_PIN, OUTPUT);

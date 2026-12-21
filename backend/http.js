@@ -11,6 +11,18 @@ class HttpError extends Error {
 }
 
 export const fail = (message, status = 400) => { throw new HttpError(message, status); };
+export const isNetworkError = (err) =>
+  err?.name === 'AuthRetryableFetchError' ||
+  /failed to fetch|fetch failed|network/i.test(err?.message || '');
+
+/** Supabase tidak bisa dihubungi → 503; error lain dilempar apa adanya. */
+export function checkNetworkError(error) {
+  if (!error) return;
+  if (isNetworkError(error)) {
+    fail('Server tidak bisa terhubung ke Supabase. Cek .env.local, atau project Supabase sedang di-pause (buka supabase.com → Restore project).', 503);
+  }
+  throw error;
+}
 
 /** Bungkus handler: HttpError → status + pesan; error lain → 500 (detail hanya di log server). */
 export function handle(fn) {

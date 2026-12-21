@@ -1,7 +1,7 @@
 // PATCH  /api/schedules/[id]  body: { feed_time?: "HH:MM", is_active?: boolean, device_ids?: [id, ...] }
 // DELETE /api/schedules/[id]  (riwayat makan tetap ada, feedings.schedule_id → NULL)
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, PG, readJson, requireDeviceIds, requireId, requireTime } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, PG, readJson, requireDeviceIds, requireId, requireTime } from '@/backend/http';
 import { assertOwnedDevices, q, replaceScheduleDeviceLinks, userSchedulesWithLinks } from '@/backend/data';
 
 async function ownedScheduleOrFail(userId, id) {
@@ -40,7 +40,7 @@ export const PATCH = handle(async (req, ctx) => {
     const { error } = await db.from('feeding_schedule').update(patch).eq('id', id).eq('user_id', user.id);
     if (error) {
       if (error.code === PG.UNIQUE) fail('Sudah ada jadwal di jam ini.', 409);
-      throw error;
+      checkNetworkError(error);
     }
   }
   if (hasLinks) await replaceScheduleDeviceLinks(user.id, id, deviceIds);

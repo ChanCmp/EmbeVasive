@@ -2,7 +2,7 @@
 // Reverse-Claim atomik via RPC pair_device_with_token + rate limiting per IP & hardware_id.
 import { createHash, randomBytes } from 'node:crypto';
 import { getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, readJson, requireHardwareId, requirePairToken, requireText } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, readJson, requireHardwareId, requirePairToken, requireText } from '@/backend/http';
 import { q } from '@/backend/data';
 
 const RATE_WINDOW_MIN = 5;
@@ -55,7 +55,7 @@ export const POST = handle(async (req) => {
     const msg = error.message || '';
     if (msg.includes('token_invalid')) fail('Kode pairing tidak valid atau sudah kadaluarsa.', 404);
     if (msg.includes('device_owned_by_other')) fail('Perangkat masih terhubung ke akun lain. Lepaskan pairing terlebih dahulu.', 409);
-    throw error;
+    checkNetworkError(error);
   }
 
   return json({ ok: true, device_id: data.device_id, device_name: data.device_name, api_key: newApiKey }, 200);

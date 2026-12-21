@@ -10,7 +10,7 @@ create table if not exists public.pair_rate_limits (
 alter table public.pair_rate_limits enable row level security;
 
 create or replace function public.pair_rate_allow(p_key text, p_max int, p_window_min int)
-returns boolean language plpgsql security definer as $$
+returns boolean language plpgsql security definer set search_path = public as $$
 declare ok boolean;
 begin
   insert into public.pair_rate_limits as r (key, count, window_start)

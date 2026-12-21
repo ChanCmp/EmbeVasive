@@ -2,21 +2,9 @@ import 'server-only';
 /* Client Supabase dengan service role — HANYA untuk Route Handlers.
    Melewati RLS, jadi semua validasi input wajib dilakukan sebelum menulis. */
 import { createClient } from '@supabase/supabase-js';
-import { fail } from '@/backend/http';
+import { checkNetworkError, fail, isNetworkError } from '@/backend/http';
 
 let client = null;
-
-const isNetworkError = (err) =>
-  err?.name === 'AuthRetryableFetchError' ||
-  /failed to fetch|fetch failed|network/i.test(err?.message || '');
-
-function checkSupabaseError(error) {
-  if (!error) return;
-  if (isNetworkError(error)) {
-    fail('Server tidak bisa terhubung ke Supabase. Cek .env.local, atau project Supabase sedang di-pause (buka supabase.com → Restore project).', 503);
-  }
-  throw error;
-}
 
 export function getServiceClient() {
   if (!client) {
@@ -34,7 +22,7 @@ export async function getCurrentUser(req) {
   if (!token) fail('Silakan masuk dulu.', 401);
   const { data, error } = await getServiceClient().auth.getUser(token);
   if (error) {
-    if (isNetworkError(error)) checkSupabaseError(error);
+    if (isNetworkError(error)) checkNetworkError(error);
     fail('Sesi habis. Silakan masuk lagi.', 401);
   }
   if (!data.user) fail('Sesi habis. Silakan masuk lagi.', 401);
@@ -46,13 +34,13 @@ export async function getUserDevices(userId) {
   const client = getServiceClient();
   const { data, error } = await client
     .from('devices').select('*').eq('user_id', userId).order('id');
-  checkSupabaseError(error);
+  checkNetworkError(error);
   return data;
 }
 
 export async function getCurrentPet(deviceId) {
   const { data, error } = await getServiceClient()
     .from('pets').select('*').eq('device_id', deviceId).maybeSingle();
-  checkSupabaseError(error);
+  checkNetworkError(error);
   return data;
 }

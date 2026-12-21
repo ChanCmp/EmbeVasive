@@ -2,7 +2,7 @@
 //        → simpan di bucket pet-photos, isi pets.photo_url, hapus foto lama
 // DELETE /api/pet/photo?device_id=N  → hapus file + pets.photo_url = null
 import { getCurrentUser, getCurrentPet, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, requireId } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, requireId } from '@/backend/http';
 import { ownedDeviceOrFail, q } from '@/backend/data';
 
 const BUCKET = 'pet-photos';
@@ -50,13 +50,13 @@ export const POST = handle(async (req) => {
   const path = `pet-${pet.id}-${Date.now()}.jpg`;
 
   const up = await db.storage.from(BUCKET).upload(path, buf, { contentType: 'image/jpeg', upsert: false });
-  if (up.error) throw up.error;
+  if (up.error) checkNetworkError(up.error);
   const { data: pub } = db.storage.from(BUCKET).getPublicUrl(path);
 
   const { data, error } = await db.from('pets').update({ photo_url: pub.publicUrl }).eq('id', pet.id).select().single();
   if (error) {
     await db.storage.from(BUCKET).remove([path]); // jangan tinggalkan file yatim
-    throw error;
+    checkNetworkError(error);
   }
   const removed = await removeOld(pet.photo_url);
   return json({ photo_url: data.photo_url, warnings: removed ? [] : ['Foto lama gagal dihapus di bucket — hapus manual dari Supabase Storage.'] }, 201);

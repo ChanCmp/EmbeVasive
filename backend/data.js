@@ -2,7 +2,7 @@ import 'server-only';
 /* Query baca yang dipakai Route Handlers.
    Angka turunan (stok, consumed/baseline/drop) dihitung di sini, bukan di browser. */
 import { getCurrentPet, getServiceClient } from '@/backend/supabase';
-import { fail } from '@/backend/http';
+import { checkNetworkError, fail } from '@/backend/http';
 import { classifyAll } from '@/shared/domain/severity';
 import { deviceView, normalizeSchedule } from '@/shared/domain/derive';
 
@@ -22,12 +22,7 @@ const toFeeding = (f) => ({
 /** Supabase tidak bisa dihubungi → 503 dengan pesan yang jelas (bukan 500 umum). */
 export async function q(builder) {
   const { data, error } = await builder;
-  if (error) {
-    if (/failed to fetch|fetch failed|network/i.test(error.message)) {
-      fail('Server tidak bisa terhubung ke Supabase. Cek .env.local, atau project Supabase sedang di-pause (buka supabase.com → Restore project).', 503);
-    }
-    throw error;
-  }
+  checkNetworkError(error);
   return data;
 }
 
@@ -79,10 +74,7 @@ export async function replaceScheduleDeviceLinks(userId, scheduleId, deviceIds) 
     const msg = error.message || '';
     if (msg.includes('device_not_found')) fail('Device tidak ditemukan.', 404);
     if (msg.includes('schedule_not_found')) fail('Jadwal tidak ditemukan.', 404);
-    if (/failed to fetch|fetch failed|network/i.test(msg)) {
-      fail('Server tidak bisa terhubung ke Supabase. Cek .env.local, atau project Supabase sedang di-pause (buka supabase.com → Restore project).', 503);
-    }
-    throw error;
+    checkNetworkError(error);
   }
 }
 

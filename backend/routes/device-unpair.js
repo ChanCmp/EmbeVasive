@@ -9,7 +9,7 @@
 // Semua proses terjadi dalam SATU transaction Postgres; error di tengah = rollback
 // penuh, jadi tidak ada state setengah dan retry tidak menggandakan arsip.
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, readJson, requireId } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, readJson, requireId } from '@/backend/http';
 
 export const POST = handle(async (req) => {
   const user = await getCurrentUser(req);
@@ -22,7 +22,7 @@ export const POST = handle(async (req) => {
     if (error.message && error.message.includes('device_not_found')) {
       fail('Perangkat tidak ditemukan.', 404);
     }
-    throw error;
+    checkNetworkError(error);
   }
   // Hapus foto best-effort via Storage API — SQL tak boleh DELETE storage.objects (trigger Supabase)
   const marker = '/storage/v1/object/public/pet-photos/';

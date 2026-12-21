@@ -39,7 +39,7 @@ scripts/            Domain unit check (npm test)
 ## Requirements
 
 **Software**
-- Node.js 18+ (20 LTS recommended)
+- Node.js 20.9+ (20 LTS recommended)
 - Supabase project (for live database & ESP32 pairing)
 - Arduino IDE / CLI + ESP32 board core 4.0+ (only needed if re-flashing; libraries: `RTClib`, `HX711`, `ArduinoJson` v7, `ESP32Servo`)
 

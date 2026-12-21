@@ -2,7 +2,7 @@
 //      body: { schedule_id?, scheduled_at: ISO 8601, dispensed_g } → 201 { id, status }
 //      Dipanggil tepat setelah dropper menjatuhkan makanan. leftover_g menyusul lewat PATCH.
 import { getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, PG, readJson, requireId, requireNumber } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, PG, readJson, requireId, requireNumber } from '@/backend/http';
 import { petOrFail, q } from '@/backend/data';
 import { deviceFromKey } from '@/backend/device-auth';
 
@@ -30,7 +30,7 @@ export const POST = handle(async (req) => {
     .select('id, status').single();
   if (error) {
     if (error.code === PG.UNIQUE) fail('Sesi makan untuk scheduled_at ini sudah tercatat.', 409);
-    throw error;
+    checkNetworkError(error);
   }
   return json(data, 201);
 });

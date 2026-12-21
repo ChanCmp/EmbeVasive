@@ -6,7 +6,7 @@
 // milik user yang belum terpakai dibuang dulu).
 import { randomInt } from 'node:crypto';
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { handle, json, PG } from '@/backend/http';
+import { checkNetworkError, handle, json, PG } from '@/backend/http';
 import { q } from '@/backend/data';
 
 export const POST = handle(async (req) => {
@@ -30,7 +30,7 @@ export const POST = handle(async (req) => {
       return json({ token, expires_at, ttl_seconds: 600 }, 201);
     }
     if (error.code === PG.UNIQUE) continue; // token kembar — coba lagi
-    throw error;
+    checkNetworkError(error);
   }
   throw new Error('Gagal membuat token pairing (retry limit).');
 });

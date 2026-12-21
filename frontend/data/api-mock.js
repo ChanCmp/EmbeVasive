@@ -5,6 +5,9 @@ import { classifyAll, currentBaseline } from '@/shared/domain/severity';
 import { buildNotifications, deviceView } from '@/shared/domain/derive';
 import { addReadIds, readIds } from '@/frontend/utils/read-state';
 import { nextFeeding } from '@/shared/domain/next-feed';
+import { readStoredLang } from '@/frontend/utils/i18n';
+
+const isEn = () => readStoredLang() === 'en';
 
 const PHOTO_KEY_PREFIX = 'petfeeder.petPhoto';
 const photoKey = (device_id) => PHOTO_KEY_PREFIX + '.' + device_id;
@@ -55,14 +58,14 @@ export const changePassword = async () => delay(true, 180);
 export const getDevice = async (device_id) => {
   const db = getDB();
   const dev = deviceFor(device_id);
-  if (!dev) throw new Error('Perangkat tidak ditemukan.');
+  if (!dev) throw new Error(isEn() ? 'Device not found.' : 'Perangkat tidak ditemukan.');
   const pet = petFor(device_id);
   const v = viewFor(dev, feedingsFor(device_id), scheduleRows());
   return delay({ ...v, pet: pet ? { id: pet.id, name: pet.name, photo_url: pet.photo_url } : null });
 };
 export const getPet = async (device_id) => {
   const pet = petFor(device_id);
-  if (!pet) throw new Error('Pet belum terdaftar. Jalankan database/seed.sql.');
+  if (!pet) throw new Error(isEn() ? 'Pet is not registered yet. Run database/seed.sql.' : 'Pet belum terdaftar. Jalankan database/seed.sql.');
   return delay(pet);
 };
 
@@ -70,7 +73,7 @@ export const getSchedules = async () => delay(scheduleRows().sort((a, b) => a.fe
 
 export async function addSchedule({ feed_time, device_ids = [] }) {
   const db = getDB();
-  if (db.feeding_schedule.some((s) => s.feed_time === feed_time)) throw new Error('Sudah ada jadwal di jam ini.');
+  if (db.feeding_schedule.some((s) => s.feed_time === feed_time)) throw new Error(isEn() ? 'A schedule already exists at this time.' : 'Sudah ada jadwal di jam ini.');
   const row = { id: Date.now(), device_ids: device_ids || [], feed_time, is_active: true };
   db.feeding_schedule.push(row);
   return delay({ ...row });
@@ -79,7 +82,7 @@ export async function addSchedule({ feed_time, device_ids = [] }) {
 export async function updateSchedule(id, patch) {
   const db = getDB();
   const row = db.feeding_schedule.find((s) => s.id === id);
-  if (!row) throw new Error('Jadwal tidak ditemukan.');
+  if (!row) throw new Error(isEn() ? 'Schedule not found.' : 'Jadwal tidak ditemukan.');
   Object.assign(row, patch);
   return delay({ ...row });
 }
@@ -108,14 +111,14 @@ export async function getNotifications(device_id) {
 export async function updatePet(device_id, patch) {
   const db = getDB();
   const pet = petFor(device_id);
-  if (!pet) throw new Error('Pet belum terdaftar.');
+  if (!pet) throw new Error(isEn() ? 'Pet is not registered yet.' : 'Pet belum terdaftar.');
   Object.assign(pet, patch);
   return delay(pet);
 }
 export async function deletePet(device_id) {
   const db = getDB();
   const pet = petFor(device_id);
-  if (!pet) throw new Error('Pet belum terdaftar.');
+  if (!pet) throw new Error(isEn() ? 'Pet is not registered yet.' : 'Pet belum terdaftar.');
   try { localStorage.removeItem(photoKey(device_id)); } catch { /* storage diblokir */ }
   db.pets = db.pets.filter((p) => p.id !== pet.id);
   db.feedings = db.feedings.filter((f) => f.device_id !== device_id);
@@ -126,7 +129,7 @@ export async function uploadPetPhoto(device_id, blob) {
   const dataUrl = await new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result);
-    r.onerror = () => reject(new Error('Gagal membaca foto.'));
+    r.onerror = () => reject(new Error(isEn() ? 'Failed to read photo.' : 'Gagal membaca foto.'));
     r.readAsDataURL(blob);
   });
   try { localStorage.setItem(photoKey(device_id), dataUrl); } catch { /* penuh/diblokir: foto hilang saat refresh */ }
@@ -151,7 +154,7 @@ export async function markRefilled(device_id) {
 
 export async function updateDeviceName(device_id, name) {
   const dev = deviceFor(device_id);
-  if (!dev) throw new Error('Perangkat tidak ditemukan.');
+  if (!dev) throw new Error(isEn() ? 'Device not found.' : 'Perangkat tidak ditemukan.');
   dev.name = name;
   return delay(viewFor(dev, feedingsFor(device_id), scheduleRows()));
 }
@@ -160,7 +163,7 @@ export async function updateDeviceName(device_id, name) {
 export async function unpairDevice(device_id) {
   const db = getDB();
   const dev = deviceFor(device_id);
-  if (!dev) throw new Error('Perangkat tidak ditemukan.');
+  if (!dev) throw new Error(isEn() ? 'Device not found.' : 'Perangkat tidak ditemukan.');
   const pet = petFor(device_id);
   const feedings = feedingsFor(device_id);
   const linkedSchedules = db.feeding_schedule.filter((s) => s.device_ids.includes(device_id)).map((s) => ({ ...s }));

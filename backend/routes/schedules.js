@@ -2,7 +2,7 @@
 // POST /api/schedules  body: { feed_time: "HH:MM", device_ids?: [id, ...] } → jadwal baru (aktif)
 //   device_ids divalidasi ownership — semua device harus milik user yang login.
 import { getCurrentUser, getServiceClient } from '@/backend/supabase';
-import { fail, handle, json, PG, readJson, requireDeviceIds, requireTime } from '@/backend/http';
+import { checkNetworkError, fail, handle, json, PG, readJson, requireDeviceIds, requireTime } from '@/backend/http';
 import { normalizeSchedule } from '@/shared/domain/derive';
 import { assertOwnedDevices, replaceScheduleDeviceLinks, userSchedulesWithLinks } from '@/backend/data';
 
@@ -30,7 +30,7 @@ export const POST = handle(async (req) => {
     .single();
   if (error) {
     if (error.code === PG.UNIQUE) fail('Sudah ada jadwal di jam ini.', 409);
-    throw error;
+    checkNetworkError(error);
   }
   if (deviceIds.length) await replaceScheduleDeviceLinks(user.id, data.id, deviceIds);
   const schedules = await userSchedulesWithLinks(user.id);

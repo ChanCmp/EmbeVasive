@@ -39,3 +39,7 @@ reference/
 # Snapshot duplikat (bukan source)
 beta build/
 dist/
+
+# Tool & backup artifacts (jangan di-commit)
+.ua/
+.y1-backup/

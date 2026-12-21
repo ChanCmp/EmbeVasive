@@ -34,7 +34,7 @@ create table if not exists public.schedule_device (
 alter table public.schedule_device enable row level security;
 
 -- 2. backfill user_id pada feeding_schedule
-alter table public.feeding_schedule add column user_id uuid references public.users (id) on delete cascade;
+alter table public.feeding_schedule add column if not exists user_id uuid references public.users (id) on delete cascade;
 
 update public.feeding_schedule f
 set user_id = d.user_id
@@ -59,7 +59,8 @@ insert into public.schedule_device (schedule_id, device_id)
 select c.canonical_id, f.device_id
 from tmp_canonical c
 join public.feeding_schedule f on f.user_id = c.user_id and f.feed_time = c.feed_time
-order by c.user_id, c.feed_time, f.id;
+order by c.user_id, c.feed_time, f.id
+on conflict (device_id, schedule_id) do nothing;
 
 delete from public.feeding_schedule s
 where s.id != (
@@ -73,7 +74,7 @@ create unique index if not exists feeding_schedule_user_feed_time_key
 -- 4. hapus device_id (col + FK + unique lama)
 alter table public.feeding_schedule drop constraint if exists feeding_schedule_device_id_fkey;
 alter table public.feeding_schedule drop constraint if exists feeding_schedule_device_id_feed_time_key;
-alter table public.feeding_schedule drop column device_id;
+alter table public.feeding_schedule drop column if exists device_id;
 
 -- 5. hapus unique index 1-device-per-user
 drop index if exists public.devices_user_id_key;

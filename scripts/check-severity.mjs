@@ -71,6 +71,25 @@ for (const n of notifs) {
   assert(String(n.id).includes('7'), `notif id membawa dev.id: ${n.id}`);
 }
 
+
+// next-feed.js smoke: jadwal aktif terdekat di zona WIB (+07:00), inactive diabaikan.
+import { nextFeeding } from '../shared/domain/next-feed.js';
+const nowMs = Date.UTC(2026, 11, 21, 1, 0, 0); // 08:00 WIB
+assert(nextFeeding([], nowMs) === null, 'nextFeeding([]): ekspektasi null');
+const nf = nextFeeding([
+  { feed_time: '07:30', is_active: true },
+  { feed_time: '09:00', is_active: false },
+  { feed_time: '12:00', is_active: true },
+], nowMs);
+assert(nf && nf.feed_time === '12:00', `nextFeeding: ekspektasi '12:00', dapat '${nf?.feed_time}'`);
+
+// i18n.js smoke: sevLabel & localizeNotif untuk 'id' dan 'en'.
+import { sevLabel, localizeNotif } from '../frontend/utils/i18n.js';
+assert(sevLabel('watch', 'id') === 'Ringan', `sevLabel(watch, id): dapat '${sevLabel('watch', 'id')}'`);
+assert(sevLabel('watch', 'en') === 'Mild', `sevLabel(watch, en): dapat '${sevLabel('watch', 'en')}'`);
+const offNotif = { id: 'offline-1', kind: 'offline', title: 'Perangkat offline', desc: 'Lokal' };
+assert(localizeNotif(offNotif, 'id').title === 'Perangkat offline', 'localizeNotif(id): harus tidak berubah');
+assert(localizeNotif(offNotif, 'en').title === 'Device offline', 'localizeNotif(en): ekspektasi Device offline');
 if (failed === 0) {
   console.log(`✓ severity.js OK — ${classified.length} sesi klasifikasi sesuai ekspektasi (baseline ${baseline.toFixed(1)}%)`);
 } else {
