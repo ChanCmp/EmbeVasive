@@ -14,7 +14,7 @@
 3. [Power Circuit Design & Wiring Map (1 Pin = 1 Wire)](#3-power-circuit-design--wiring-map-1-pin--1-wire)
 4. [Mechanical Design, Component Placement & Packaging](#4-mechanical-design-component-placement--packaging)
 5. [Firmware Structure (`pawfeeder.ino`) & Offline Buffer](#5-firmware-structure-pawfeederino--offline-buffer)
-6. [Data Flow, API Contract & Network Security](#6-data-flow-api-contract--network-security)
+6. [Data Flow, Sampling Mapping, API Contract & Network Security](#6-data-flow-sampling-mapping-api-contract--network-security)
 7. [Hardware Test & Calibration Logs](#7-hardware-test--calibration-logs)
 8. [Error Codes & Firmware Diagnostics](#8-error-codes--firmware-diagnostics)
 9. [Maintenance, Re-Flash Procedure & Improvement Roadmap](#9-maintenance-re-flash-procedure--improvement-roadmap)
@@ -80,7 +80,7 @@ PawFeeder automates dry kibble dispensing based on schedule and actual dispensed
 ## 3. Power Circuit Design & Wiring Map (1 Pin = 1 Wire)
 
 ### 3.1 Single-Source Power Architecture (`5 V ≥ 2 A`)
-The entire system is powered by **a single USB-C cable** (must be a **USB-A to USB-C** cable connected to a standard `5 V ≥ 2 A` wall adapter, because the simple USB-C breakout lacks `5.1 kΩ` pull-down resistors on the CC pins required for USB-C PD negotiation).
+The entire system is powered by **a single USB-C cable** (must be a **USB-A to USB-C** cable connected to a standard `5 V ≥ 2 A` wall adapter — bench unit tested with `OPPO OP92JAEH 5.0 V / 2.0 A`; `≥ 3 A` is recommended for long-term headroom above MG996R stall + ESP32 Wi-Fi peaks — because the simple USB-C breakout lacks `5.1 kΩ` pull-down resistors on the CC pins required for USB-C PD negotiation).
 
 ```text
 Phone Charger (5 V >= 2 A, USB-A to USB-C cable)
@@ -169,17 +169,37 @@ Primary file: [`firmware/pawfeeder/pawfeeder.ino`](../firmware/pawfeeder/pawfeed
 
 ---
 
-## 6. Data Flow, API Contract & Network Security
+## 6. Data Flow, Sampling Mapping, API Contract & Network Security
 
-| Stage / Event | Trigger & Interval | Method & Endpoint | Payload & Response |
+### 6.1 Embedded-to-Pervasive Sampling Mapping
+
+```text
+[HX711 (~10 Hz)]   ──► Bowl Scale (median) ────┐
+[HC-SR04 (>60 ms)] ──► Hopper Level (%) ───────┼──► Feeding Cycle ──► MG996R Servo (D13)
+[DS3231 (1 Hz)]    ──► Offline Clock (WIB) ────┘         │
+                                                         ▼
+                                          [16-Slot Offline FIFO (RAM, volatile)]
+                                                         ▼
+                                          API Client (HTTPS + X-Device-Key)
+                                                         │
+                                                         ▼
+                                          Server (Vercel + Supabase) ──► Dashboard & Notifications
+```
+
+- **Sampling & Filtering:** **DS3231** tracks local WIB (`UTC+7`) time at `1 Hz` (NTP-synced when online); **HX711** samples at `~10 Hz` with median filtering during dispense (target `15.0 g`, early cutoff `1.5 g`, `6 s` safety cap, `1 s` settle delay) and at `+30 min` for `leftover_g`; **HC-SR04** takes a 20-sample median (`> 60 ms` per reading, `65 ms` interval) for `hopper_level_pct` (`0–100%`).
+- **Offline Replay:** When Wi-Fi drops, scheduled feedings still execute on time from NVS-cached schedules. Session records (`POST /api/device/feedings` with original WIB `scheduled_at`; `leftover_g = NULL` on replay) queue in the **16-slot RAM FIFO** and flush sequentially on reconnect (`30 s` retry backoff, `HTTP 409` deduplication).
+
+### 6.2 API Contract & Network Security
+
+| Stage / Event | Trigger & Sampling | Embedded Processing | Method, Endpoint & Payload |
 | :--- | :--- | :--- | :--- |
-| **0. Provisioning** | AP mode (unpaired) | `POST /api/device/pair` | Body: `{ pairing_code, mac_address }` → `{ api_key, device_id }` |
-| **1. Schedule Sync** | On boot & periodic | `GET /api/device/schedules` | Response: `[{ id, feed_time: "HH:MM" }]` (max 8 active) |
-| **2. Heartbeat & Stock** | Every **30 seconds** (`HEARTBEAT_MS`) | `POST /api/device/readings` | Body: `{ bowl_weight_g, hopper_level_pct }` (`{}` valid for `last_seen_at`) |
-| **3. Session Start** | DS3231 time = `feed_time` | `POST /api/device/feedings` | Body: `{ schedule_id, scheduled_at (ISO 8601 WIB), dispensed_g }` → `201 { id, status }` |
-| **4. Session End (+30m)** | 30 minutes post-dispense | `PATCH /api/device/feedings/[id]` | Body: `{ leftover_g }` (`<= dispensed_g`) → `reclassify_feedings()` → Dashboard & **Notifications** |
+| **0. Provisioning** | AP mode (unpaired) | Captive Portal `192.168.4.1` → NVS `"pawfeeder"` | `POST /api/device/pair` · `{ pairing_code, mac_address }` → `{ api_key, device_id }` |
+| **1. Schedule Sync** | On boot & periodic (1 min) | Cache up to 8 active schedules to NVS Flash | `GET /api/device/schedules` → `[{ id, feed_time: "HH:MM" }]` |
+| **2. Heartbeat & Stock** | Every **30 seconds** (`HEARTBEAT_MS = 30000`) | HX711 median (`bowl_weight_g`) + HC-SR04 20-sample median (`hopper_level_pct`) | `POST /api/device/readings` · `{ bowl_weight_g, hopper_level_pct }` (`{}` valid for `last_seen_at`) |
+| **3. Session Start (Dispense)** | DS3231 passes `feed_time` | Servo `80°` → HX711 `~10 Hz` until `15.0 g` (early cutoff `1.5 g`, max `6 s`) → close `0°` → `1 s` settle → `dispensed_g` | `POST /api/device/feedings` · `{ schedule_id, scheduled_at (ISO 8601 WIB), dispensed_g }` → `201 { id, status }` |
+| **4. Session End (+30 min)** | **30 minutes** post-dispense | HX711 median `leftover_g` (`<= dispensed_g`) | `PATCH /api/device/feedings/[id]` · `{ leftover_g }` → `reclassify_feedings()` → Dashboard & **Notifications** |
 
-- **Security:** Full HTTPS TLS via `secure.useBuiltinCACertBundle()` (plain HTTP is allowed only for private LAN IPs during development). Header `X-Device-Key` is required on every request; **3× `HTTP 401`** responses trigger *auto-unpair* back into AP mode.
+- **Security:** Full HTTPS TLS via `secure.useBuiltinCACertBundle()` (plain HTTP is allowed only for private LAN IPs during development). Header `X-Device-Key` is required on every request; **3× counted `HTTP 401`** responses trigger *auto-unpair* back into AP mode.
 
 ---
 

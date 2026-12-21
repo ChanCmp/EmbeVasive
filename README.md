@@ -36,10 +36,9 @@ This repository contains the complete PawFeeder stack—Next.js web application,
 | `shared/` | Shared domain logic (`domain/`) used across frontend and backend for appetite baseline and severity classification. |
 | `database/` | PostgreSQL `schema.sql`, sample `seed.sql`, and versioned SQL migration scripts (`migrate-*.sql`) for Supabase. |
 | `firmware/` | ESP32 sketches: `firmware/pawfeeder/pawfeeder.ino` (production v2.0.0 firmware) and `firmware/demo/` (standalone demo sketch). |
-| `docs/` | Project documentation and media: [`USER_MANUAL.md`](docs/USER_MANUAL.md) (end-user guide), [`TECHNICAL_DOCUMENTATION.md`](docs/TECHNICAL_DOCUMENTATION.md) (hardware, wiring, firmware, API, test logs, and diagnostics), `hardware/` (enclosure photos), and `screenshots/` (web UI captures). |
+| `docs/` | Project documentation and media: [`USER_MANUAL.md`](docs/USER_MANUAL.md) (end-user guide), [`TECHNICAL_DOCUMENTATION.md`](docs/TECHNICAL_DOCUMENTATION.md) (hardware, power & sampling mapping, wiring, firmware, API, test logs, and diagnostics), `hardware/` (enclosure photos), and `screenshots/` (web UI captures). |
 | `scripts/` | Automated checks: `check-severity.mjs` (`npm test` domain unit tests) and `check-syntax.mjs` (`npm run lint` syntax check). |
 | `.github/workflows/` | GitHub Actions CI workflow definitions. |
-| `3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md` | Power rail architecture and embedded-to-pervasive sampling contract notes. |
 | `RELEASE.md` | Release notes and changelog for PawFeeder releases (`v2.0.0` and earlier). |
 | `package.json` / `package-lock.json` | Node.js dependencies and npm scripts (`dev`, `build`, `start`, `test`, `lint`). |
 | `next.config.mjs` / `jsconfig.json` | Next.js framework configuration and JS path-alias settings. |
@@ -159,8 +158,7 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 ## Documentation
 
 - [User Manual](docs/USER_MANUAL.md) — end-user setup, pairing, dashboard usage, and quick troubleshooting.
-- [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) — hardware BOM, power/wiring design, enclosure specs, firmware architecture, API contract, bench test logs, and error diagnostics.
-- [Power & Mapping Sampling](3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md) — single-source 5V USB-C breakout architecture, servo/HC-SR04 wiring, and embedded ↔ pervasive sampling contract.
+- [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) — hardware BOM, power & sampling mapping, wiring design, enclosure specs, firmware architecture, API contract, bench test logs, and error diagnostics.
 
 ## License
 
