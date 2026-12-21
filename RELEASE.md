@@ -1,24 +1,20 @@
-# Release Notes — EmbeVasive (PawFeeder) v1.6.0
+# Release Notes — EmbeVasive (PawFeeder) v2.0.0
 
-This release resolves all 14 Group A findings from Audit v1.5.0 (`PF-H1`–`PF-H2`, `PF-M2`–`PF-M3`, `PF-L1`–`PF-L10`) across firmware, backend, database migrations, frontend mock adapter, and CI/hygiene.
+Major production release consolidating firmware offline resilience, weight-targeted dispensing, per-minute schedule polling, hopper ultrasonic calibration, and production default endpoint configuration.
 
 ## Added
-- **Zero-dependency syntax lint (`scripts/check-syntax.mjs`)**: `npm run lint` sweeps pure-JS directories (`backend`, `shared`, `frontend/data`, `frontend/utils`, `app/api`) with `node --check`, wired into `.github/workflows/ci.yml` between `npm test` and `npm run build`.
-- **Expanded domain/i18n smoke tests**: `scripts/check-severity.mjs` now also verifies `shared/domain/next-feed.js` (`nextFeeding`) and `frontend/utils/i18n.js` (`sevLabel`, `localizeNotif` in ID/EN).
-- **Centralized Supabase network-error mapping**: exported `isNetworkError()` and `checkNetworkError()` in `backend/http.js`.
+- **Offline RAM FIFO queue (`PF-M4`)**: 16-slot `OfflineFeed` queue in `firmware/pawfeeder/pawfeeder.ino` buffers failed/offline feeding POSTs with original WIB `scheduled_at` epoch and replays sequentially on reconnect (`201`/`409`/`400`/`404` pop, `<=0`/`>=500`/`401` retry with 30 s backoff).
+- **NVS schedule persistence (`PF-M5`)**: 68-byte versioned `SchedBlob` stored in Preferences (`"scheds"`) so scheduled feeding survives cold boot without WiFi.
+- **Weight-targeted dispense loop (`PF-L11`)**: HX711 feedback loop targeting `15.0 g` (`DISPENSE_EARLY_CUTOFF_G 1.5f`, `SERVO_MAX_OPEN_MS 6000`, `POST_CLOSE_SETTLE_MS 1000`, `SERVO_OPEN_ANGLE 80°`) with timed fallback when load cell is unready.
+- **Ultrasonic 20-sample median burst (`PF-L12`)**: `hopperPct()` takes 20 HC-SR04 pings spaced by `65 ms` and computes median distance to suppress transient spikes.
 
-## Fixed
-- **PF-H1 & PF-H2 (Firmware leftover & pending queue)**: replaced scalar `pendingFeedId`/`pendingFeedAt` with an 8-slot `PendingFeed pending[MAX_SCHEDS]` buffer (`{id, at, nextTry, before, dispensed}`); sends relative clamped `leftover_g = constrain(max(0, w - before), 0, dispensed)`, skips enqueueing when `before` is `NAN`, retries transient `isnan(w)` / `code <= 0` with a 60 s backoff, and clears on any HTTP response (`code > 0`).
-- **PF-M2 (Schedule tracking by ID)**: replaced position-indexed `dispensedToday[8]` with `int32_t dispensedIds[MAX_SCHEDS]` keyed by `scheds[i].id` (reset daily) and logged a warning if backend schedules exceed `MAX_SCHEDS`.
-- **PF-M3 (HX711 negative drift)**: `bowlWeight()` returns `NAN` when not ready and clamps valid readings with `max(0.0f, v)`; `buildReadingBody()` guards with `!isnan(w)` and dispense logs when falling back to `20.0f`.
-- **PF-L1 (Portal pairing WDT)**: added `esp_task_wdt_reset()` inside `connectSta()` loop and at `claimToBackend()` entry.
-- **PF-L2 (TLS/HTTPClient reuse)**: promoted `WiFiClientSecure` and `HTTPClient` to globals initialized once in `setup()` (`http.setReuse(true)`), drained response bodies unconditionally when `code > 0` to prevent keep-alive stream desync, and called `secure.stop()` on `saveConfig()`, `clearPairingConfig()`, and WiFi disconnect.
-- **PF-L3 (Backend 503 mapping)**: refactored `backend/data.js`, `backend/supabase.js`, and 8 route error sites across 7 route files onto `checkNetworkError()` while preserving 409/404 branches and `pet-photo.js` orphan cleanup.
-- **PF-L4 & PF-L5 (Legacy SQL migrations)**: made `database/migrate-multi-device.sql` idempotent on re-run (`if not exists`, `on conflict do nothing`, `drop column if exists`, plus `information_schema.columns` guard around `device_id` backfill/dedupe); added `set search_path = public` to `pair_rate_allow` in `database/migrate-rate-limit.sql`.
-- **PF-L6 (Mock adapter i18n)**: localized all 9 error/reject messages in `frontend/data/api-mock.js` using `readStoredLang()`.
-- **PF-L7, PF-L8, PF-L9, PF-L10 (Hygiene & CI)**: cleaned firmware header scope comment, ignored `.ua/` and `.y1-backup/` in `.gitignore`, added `"type": "module"` to `package.json` (eliminating `MODULE_TYPELESS_PACKAGE_JSON`), and committed `README.md` Node 20.9+ requirement.
+## Changed & Fixed
+- **Per-minute schedule polling + NVS wear protection (`PF-M6`)**: replaced 15-minute `SCHED_FETCH_MS` polling with minute-of-day `lastSchedMinute` (`0..1439`) gate set before fetch, post-fetch `nowWib()` re-read (safe in NTP-only mode) before midnight `dayKey` rollover, reset to `-1` on pair/unpair, `Serial` log on non-200 fetch, and `memcmp` dirty-check so `saveSchedulesNvs()` writes only when schedules change.
+- **Offline & leftover hardening (`PF-B2`)**: live feeding POST now enqueues `401` responses into `offQueue` (incrementing `consecutiveUnauthorized`); leftover `PATCH` clears `pending[]` only on terminal codes (`200`, `400`, `404`) and retries on `<=0`, `>=500`, or `401`.
+- **Hopper calibration (`PF-B3`)**: updated `HOPPER_EMPTY_CM` from `20.0f` to `18.2f` matching measured physical tank height.
+- **Production default API URL**: updated `DEFAULT_API_BASE_URL` to `https://pawfeeder-ten.vercel.app`.
 
 ## Verification & Known Scope
 - Verified locally: `npm test` PASS, `npm run lint` PASS (51 `.js` files), `npm run build` PASS (Next.js 16.4.6 Turbopack), `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/pawfeeder` PASS.
-- Flash usage: `1,284,999 / 1,310,720 bytes (98%)` (~25.7 KB headroom); RAM: `54,644 / 327,680 bytes (16%)`.
-- Not runtime-verified in this build: physical ESP32 flashing, live Supabase SQL execution, or deployed browser E2E.
+- Firmware usage: Flash `1,287,163 / 1,310,720 bytes (98%)` (~23.5 KB headroom); RAM `54,836 / 327,680 bytes (16%)`.
+- Pending hardware/E2E gates: `PF-B1` (3–5× repeatability at 80°), `PF-B2` (physical offline cold-boot/FIFO bench), `PF-B3` (`empty_burst20` ultrasonic check), `PF-B4` (single-supply USB-C test), `PF-B5` (live E2E on `pawfeeder-ten.vercel.app`).
