@@ -43,8 +43,7 @@ Charger HP (5 V >= 2 A)
 
 **Sisi Embedded (ESP32 Firmware)**
 - Menjaga waktu lokal *offline* memakai **DS3231** (I2C `0x68`, baterai `CR2032`), disinkronkan NTP (WIB `UTC+7`) saat *online*.
-- Menentukan **kapan** sensor dibaca dan melakukan filter **median** (membuang *outlier*).
-- Mengeksekusi siklus *dispense* (Servo `D13` + timbang HX711) serta menyimpan antrean **FIFO 64 slot di Flash** saat Wi-Fi putus.
+- Mengeksekusi siklus *dispense* (Servo `D13` buka `45°` → target `15.0 g` + timbang HX711) serta menyimpan antrean **FIFO 16 slot di RAM (*volatile on power loss*)** saat Wi-Fi putus.
 
 **Sisi Pervasive (Backend Next.js + Supabase)**
 - Menyimpan dan menyajikan jadwal aktif per perangkat (`GET /api/device/schedules`).
@@ -59,7 +58,7 @@ Charger HP (5 V >= 2 A)
 | :--- | :--- | :--- | :--- |
 | **1. Sync Jadwal** | Saat *boot* & berkala saat Wi-Fi terhubung | Simpan daftar jadwal aktif ke NVS Flash agar tetap jalan saat *offline*. | `GET /api/device/schedules`<br>Respon: `[{ id, feed_time: "HH:MM" }]` |
 | **2. Heartbeat & Stok Berkala** | Setiap **30 detik** (`HEARTBEAT_MS = 30000`) | **HX711:** berat mangkuk (`bowl_weight_g`, median).<br>**HC-SR04:** median 20 bacaan (`>60 ms/read`) → `hopper_level_pct` (`0–100%`). | `POST /api/device/readings`<br>Body: `{ bowl_weight_g, hopper_level_pct }`<br>*(Body `{}` sah untuk update `last_seen_at`)* |
-| **3. Mulai Sesi Makan (Dispense)** | Saat jam **DS3231** melewati `feed_time` & sesi hari ini belum jalan (`≤ 6 sesi/hari`) | Servo `D13` buka → HX711 sampling `~10 Hz` (median) hingga berat mencapai target → Servo tutup → catat `dispensed_g`. | `POST /api/device/feedings`<br>Body: `{ schedule_id, scheduled_at (ISO 8601 WIB), dispensed_g }`<br>Respon `201`: `{ id, status }` |
+| **3. Mulai Sesi Makan (Dispense)** | Saat jam **DS3231** melewati `feed_time` & sesi hari ini belum jalan (`≤ 6 sesi/hari`) | Servo `D13` buka `45°` → HX711 sampling `~10 Hz` (median) hingga berat mencapai target `15.0 g` (early cutoff `1.5 g`, max `6 s`) → Servo tutup `0°` → settle `1 s` → catat `dispensed_g`. *(Sudut `45°` & early cutoff `1.5 g` masih hipotesis — wajib uji bench pakan asli.)* | `POST /api/device/feedings`<br>Body: `{ schedule_id, scheduled_at (ISO 8601 WIB), dispensed_g }`<br>Respon `201`: `{ id, status }` |
 | **4. Akhir Sesi (Ukur Sisa)** | **30 menit** setelah *dispense* selesai | HX711 baca berat sisa di mangkuk (`leftover_g`, median; validasi `leftover_g <= dispensed_g`). | `PATCH /api/device/feedings/[id]`<br>Body: `{ leftover_g }`<br>Backend jalankan `reclassify_feedings()` → status & Notifikasi. |
 
 ---
@@ -71,8 +70,7 @@ Charger HP (5 V >= 2 A)
 [HC-SR04 (>60 ms)] ──► Hopper Level (%) ────┼──► Feeding Cycle ──► Servo (D13)
 [DS3231 (1 detik)] ──► Clock ──► Scheduler ─┘         │
                                                       ▼
-                                        [Buffer FIFO 64 Slot (Flash)]
-                                                      │ (kirim saat Wi-Fi ada)
+                                        [Buffer FIFO 16 Slot (RAM, volatile)]
                                                       ▼
                                         API Client (HTTPS + X-Device-Key)
                                                       │
@@ -81,4 +79,4 @@ Charger HP (5 V >= 2 A)
 ```
 
 - **Kenapa hanya satu buffer?** Karena tiap jalur sensor hanya memiliki 1 *consumer* dengan laju (*rate*) yang seimbang, sehingga tidak perlu *shared buffer* antar-sensor.
-- **Saat Wi-Fi Putus:** Scheduler tetap memicu sesi makan tepat waktu dari DS3231. Rekaman sesi (tahap 3 & 4 beserta `scheduled_at` asli) masuk ke **antrean FIFO 64 slot di Flash**, lalu dikirim berurutan saat ESP32 berhasil *reconnect* (cek ulang tiap 30 detik).
+- **Saat Wi-Fi Putus:** Scheduler tetap memicu sesi makan tepat waktu dari DS3231 (memakai jadwal yang di-cache di NVS). Rekaman sesi (tahap 3 beserta `scheduled_at` WIB asli; `leftover_g` dibiarkan `NULL` saat replay offline) masuk ke **antrean FIFO 16 slot di RAM (*volatile* jika daya mati mendadak)**, lalu dikirim berurutan saat ESP32 berhasil *reconnect* (backoff 30 detik, dedup HTTP `409`).

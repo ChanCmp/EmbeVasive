@@ -43,3 +43,4 @@ dist/
 # Tool & backup artifacts (jangan di-commit)
 .ua/
 .y1-backup/
+hardware-logs/
