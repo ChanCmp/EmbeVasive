@@ -1,6 +1,6 @@
 # PawFeeder (EmbeVasive)
 
-IoT smart pet feeder web dashboard and ESP32 firmware for appetite tracking, feeding schedules, and hopper stock monitoring. Supports multi-device / multi-pet (one account → many feeders, one feeder → one pet profile), a Captive Portal + 6-digit reverse-claim pairing flow (no onboard display or QR needed), and full Indonesian / English (`ID` / `EN`) UI switching.
+IoT smart pet feeder web dashboard and ESP32 firmware (`v2.0.0`) for weight-based dispensing (`15 g`), appetite-drop tracking, feeding schedules, and hopper stock monitoring. Supports multi-device / multi-pet (one account → many feeders, one feeder → one pet profile), a Captive Portal + 6-digit reverse-claim pairing flow (no onboard display or QR needed), offline NVS schedule execution + 16-slot RAM offline replay buffer, and full Indonesian / English (`ID` / `EN`) UI switching.
 
 ## Screenshots
 
@@ -24,17 +24,27 @@ Pre-packaged archives are available under **[Releases](https://github.com/ChanCm
 
 - `pawfeeder-v2.0.0.zip` - Full bundle (app, backend, database SQL, firmware, docs) without `node_modules`, `.next`, or secrets.
 
-## Project Structure
+## Repository Contents
 
-```text
-app/                Next.js 16 App Router pages and /api/* route handlers
-backend/            API logic, device/user auth, and Supabase server client
-frontend/           UI components, views, i18n (ID/EN), API client, and mock adapter
-shared/             Shared domain logic (appetite severity & baseline)
-database/           Supabase schema.sql, seed.sql, and migration scripts
-firmware/pawfeeder/ Production ESP32 sketch (pawfeeder.ino)
-scripts/            Domain unit check (npm test)
-```
+This repository contains the complete PawFeeder stack—Next.js web application, Supabase SQL schema/migrations, ESP32 production firmware, unit/syntax checks, and project documentation—organized into the following directories and files:
+
+| Path | Description |
+| :--- | :--- |
+| `app/` | Next.js 16 App Router pages (`(dashboard)/`, `login/`), root layout, global styles, and `/api/*` HTTP route handlers. |
+| `backend/` | Server-side API route logic (`routes/`), device/user authentication (`device-auth.js`), HTTP error helpers (`http.js`), data queries (`data.js`), and Supabase server client (`supabase.js`). |
+| `frontend/` | React UI components (`components/`), data/mock adapters (`data/`), browser Supabase client (`supabase.js`), and i18n/formatting utilities (`utils/`). |
+| `shared/` | Shared domain logic (`domain/`) used across frontend and backend for appetite baseline and severity classification. |
+| `database/` | PostgreSQL `schema.sql`, sample `seed.sql`, and versioned SQL migration scripts (`migrate-*.sql`) for Supabase. |
+| `firmware/` | ESP32 sketches: `firmware/pawfeeder/pawfeeder.ino` (production v2.0.0 firmware) and `firmware/demo/` (standalone demo sketch). |
+| `docs/` | Project documentation and media: [`USER_MANUAL.md`](docs/USER_MANUAL.md) (end-user guide), [`TECHNICAL_DOCUMENTATION.md`](docs/TECHNICAL_DOCUMENTATION.md) (hardware, wiring, firmware, API, test logs, and diagnostics), `hardware/` (enclosure photos), and `screenshots/` (web UI captures). |
+| `scripts/` | Automated checks: `check-severity.mjs` (`npm test` domain unit tests) and `check-syntax.mjs` (`npm run lint` syntax check). |
+| `.github/workflows/` | GitHub Actions CI workflow definitions. |
+| `3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md` | Power rail architecture and embedded-to-pervasive sampling contract notes. |
+| `RELEASE.md` | Release notes and changelog for PawFeeder releases (`v2.0.0` and earlier). |
+| `package.json` / `package-lock.json` | Node.js dependencies and npm scripts (`dev`, `build`, `start`, `test`, `lint`). |
+| `next.config.mjs` / `jsconfig.json` | Next.js framework configuration and JS path-alias settings. |
+| `.env.example` | Environment variable template for Supabase credentials and mock/live mode selection. |
+| `LICENSE` | MIT License text. |
 
 ## Requirements
 
@@ -57,7 +67,7 @@ scripts/            Domain unit check (npm test)
 | HC-SR04 (`TRIG` / `ECHO`) | `GPIO 5` / `GPIO 18` | Use a 1k/2k voltage divider on `ECHO` (3.3V) |
 | HX711 (`DT` / `SCK`) | `GPIO 25` / `GPIO 26` | Bowl load cell |
 | RTC DS3231 (`SDA` / `SCL`) | `GPIO 21` / `GPIO 22` | I2C |
-| MG996R dropper servo (signal) | `GPIO 13` | Feeding actuator; dari rail 5V yang SAMA dengan ESP32 (satu sumber, common GND, bulk decoupling dekat servo). **PROVISIONAL (belum dites):** jalur baru charger → USB-C onboard → pin 5V devkit; rating jalur arus board/USB-C belum diverifikasi. Angka ≥2A berasal dari konfigurasi breakout lama; rekomendasi ≥3A karena stall servo 1,5–2A plus beban WiFi ESP32 |
+| MG996R dropper servo (signal) | `GPIO 13` | Feeding actuator powered from the shared `5 V` rail via **USB-C Breakout → 5 V Rail** (`5 V >= 2 A` USB-A to USB-C supply, common GND, parallel `1000 µF 16 V` capacitor near servo; `10/10` cycles, `0` brownouts) |
 
 ## Getting Started
 
@@ -66,6 +76,7 @@ scripts/            Domain unit check (npm test)
 ```bash
 npm install
 npm test
+npm run lint
 ```
 
 ### 2. Configure `.env.local`
@@ -140,13 +151,16 @@ Check your machine's LAN IP (`ipconfig` on Windows, `ifconfig` on macOS/Linux) s
 **Serial Monitor (`115200 baud`)**
 - `reset` - Clear NVS pairing config and re-enter AP mode
 - `t` / `tare` - Tare HX711 scale, save offset to NVS (skipped when the load cell is absent)
-- `c` / `calibrate` - Calibrate HX711 against the `25.1 g` reference weight
+- `c` / `calibrate` - Calibrate HX711 against `REF_WEIGHT_G`
 - `n` / `ntp` - Force an NTP sync (also sets the DS3231)
 - `status` - Print WiFi, AP mode, device id, RTC, HX711, and NTP state
 - `help` - List available commands
 
-**Power & Sampling Mapping**
-- [Power & Mapping Sampling](3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md) — single-source 5V USB-C architecture, servo/HC-SR04 wiring, and the embedded ↔ pervasive sampling contract.
+## Documentation
+
+- [User Manual](docs/USER_MANUAL.md) — end-user setup, pairing, dashboard usage, and quick troubleshooting.
+- [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) — hardware BOM, power/wiring design, enclosure specs, firmware architecture, API contract, bench test logs, and error diagnostics.
+- [Power & Mapping Sampling](3EB0ED8D3FEE65A3AA7EB7-PawFeeder_Power_dan_Mapping_Sampling.md) — single-source 5V USB-C breakout architecture, servo/HC-SR04 wiring, and embedded ↔ pervasive sampling contract.
 
 ## License
 
