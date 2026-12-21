@@ -48,19 +48,18 @@
 #define RECONNECT_MS      30000
 #define NTP_OFFSET_S      (7 * 3600)   // WIB (UTC+7, no DST)
 #define REF_WEIGHT_G      25.1         // beban kalibrasi fisik (gram)
-#define DEFAULT_API_BASE_URL "http://192.168.1.10:3000"  // DEV LAN only — set api_url via portal for production
+#define DEFAULT_API_BASE_URL "https://pawfeeder-ten.vercel.app"  // production default; override via portal api_url
 #define SERVO_OPEN_MS           1200          // fallback open duration when HX711 unready
 #define SERVO_OPEN_ANGLE        80            // dropper open angle (deg); 0 = closed (45/65 deg bridged in bench)
 #define TARGET_FEED_G           15.0f         // target portion per feed (g)
 #define DISPENSE_EARLY_CUTOFF_G 1.5f          // in-flight overshoot compensation (g) [hypothesis]
 #define SERVO_MAX_OPEN_MS       6000          // safety cap if hopper empty/jammed
 #define POST_CLOSE_SETTLE_MS    1000          // settle delay after close before reading after_g
-#define SCHED_FETCH_MS          (15 * 60000UL) // schedule cache refresh
 #define LEFTOVER_WAIT_MS        (30 * 60000UL) // pet feeding window before leftover PATCH
 #define MAX_SCHEDS              8
 #define SCHED_BLOB_VER          1
 #define HOPPER_FULL_CM          5.0f
-#define HOPPER_EMPTY_CM         20.0f
+#define HOPPER_EMPTY_CM         18.2f
 #define HOPPER_SAMPLES          20
 #define HOPPER_SAMPLE_GAP_MS    65            // >60 ms inter-ping guard
 #define OFFLINE_QUEUE_SIZE      16            // RAM FIFO slots (volatile on power loss)
@@ -99,7 +98,7 @@ struct SchedBlob { uint8_t ver; uint8_t count; SchedSlot slots[MAX_SCHEDS]; };
 static_assert(sizeof(SchedBlob) == 68, "SchedBlob layout mismatch");
 SchedSlot scheds[MAX_SCHEDS];
 int nScheds = 0;
-unsigned long lastSchedFetch = 0;
+int lastSchedMinute = -1;      // minute-of-day (0..1439) of last schedule fetch attempt
 int32_t dispensedIds[MAX_SCHEDS];  // id jadwal yang sudah di-fire hari itu (sentinel -1)
 int dispensedDay = -1;
 struct PendingFeed { int32_t id; unsigned long at; unsigned long nextTry; float before; float dispensed; };
@@ -160,7 +159,7 @@ void clearPairingConfig() {
   savedSSID = ""; savedPass = ""; savedApiKey = "";
   savedApiUrl = DEFAULT_API_BASE_URL; savedDeviceId = -1;
   consecutiveUnauthorized = 0;
-  nScheds = 0; lastSchedFetch = 0;
+  nScheds = 0; lastSchedMinute = -1;
   offHead = 0; offCount = 0; offNextTry = 0;
   secure.stop();
   WiFi.disconnect(true, true);
@@ -509,6 +508,7 @@ void portalPairPost() {
   // Save to NVS
   saveConfig(ssid, pass, apiKey, apiUrl, deviceId);
   lastHeartbeat = 0; // trigger immediate first heartbeat after exiting AP
+  lastSchedMinute = -1; // force schedule fetch on first tick after pairing
   Serial.printf("Saved config: device_id=%d key_len=%d url=%s\n", deviceId, apiKey.length(), apiUrl.c_str());
 
   // Success
@@ -537,6 +537,9 @@ void exitProvisioningMode() {
 }
 
 // ------------------------------------------------ feeding cycle
+// Waktu WIB saat ini: RTC bila valid, fallback system time + offset NTP
+DateTime nowWib() { return rtcTimeValid ? rtc.now() : DateTime(time(nullptr) + NTP_OFFSET_S); }
+
 void loadSchedulesNvs() {
   prefs.begin("scheds", true);
   SchedBlob b;
@@ -560,22 +563,27 @@ void saveSchedulesNvs() {
 void fetchSchedules() {
   int code = 0; String response = "";
   httpRequest(savedApiUrl + "/api/device/schedules", "GET", "", &code, &response, savedApiKey);
-  if (code != 200) return;
+  if (code != 200) { Serial.printf("Schedule fetch failed: %d\n", code); return; }
   JsonDocument doc;
   if (deserializeJson(doc, response)) return;
   JsonArray arr = doc.as<JsonArray>();
-  nScheds = 0;
+  SchedSlot tmp[MAX_SCHEDS]; int tmpCount = 0;
   for (JsonObject o : arr) {
-    if (nScheds >= MAX_SCHEDS) break;
+    if (tmpCount >= MAX_SCHEDS) break;
     String ft = o["feed_time"].as<String>();  // "HH:MM"
     int sep = ft.indexOf(':');
     if (sep <= 0) continue;
-    scheds[nScheds] = { o["id"].as<int32_t>(), ft.substring(0, sep).toInt() * 60 + ft.substring(sep + 1).toInt() };
-    nScheds++;
+    tmp[tmpCount] = { o["id"].as<int32_t>(), ft.substring(0, sep).toInt() * 60 + ft.substring(sep + 1).toInt() };
+    tmpCount++;
   }
   if (arr.size() > (size_t)MAX_SCHEDS) Serial.printf("Schedules truncated: %u > %d\n", arr.size(), MAX_SCHEDS);
+  bool changed = (tmpCount != nScheds) ||
+                 (tmpCount > 0 && memcmp(tmp, scheds, tmpCount * sizeof(SchedSlot)) != 0);
+  if (!changed) { Serial.printf("Schedules unchanged: %d\n", nScheds); return; }
+  for (int i = 0; i < tmpCount; i++) scheds[i] = tmp[i];
+  nScheds = tmpCount;
   saveSchedulesNvs();
-  Serial.printf("Schedules cached (RAM+NVS): %d\n", nScheds);
+  Serial.printf("Schedules updated (RAM+NVS): %d\n", nScheds);
 }
 
 void enqueueOfflineFeed(int32_t schedId, uint32_t wibEpoch, float dispensedG) {
@@ -647,16 +655,18 @@ String isoWib(const DateTime& t) {
 
 void runFeedingCycle() {
   if (!rtcTimeValid && !ntpSynced) return; // jam belum sinkron: jangan dispense dengan waktu salah
-  DateTime t = rtcTimeValid ? rtc.now() : DateTime(time(nullptr) + NTP_OFFSET_S);
+  DateTime t = nowWib();
+  int curMinute = t.hour() * 60 + t.minute();
+  if (WiFi.status() == WL_CONNECTED && savedApiKey.length() > 0 && curMinute != lastSchedMinute) {
+    lastSchedMinute = curMinute; // set sebelum fetch: hindari retry tiap tick saat gagal
+    fetchSchedules();
+    t = nowWib(); // re-read: fetch blocking bisa melintasi batas menit
+    lastSchedMinute = t.hour() * 60 + t.minute();
+  }
   int dayKey = t.year() * 10000 + t.month() * 100 + t.day();
   if (dayKey != dispensedDay) {
     dispensedDay = dayKey;
     for (int i = 0; i < MAX_SCHEDS; i++) dispensedIds[i] = -1;
-  }
-  if (WiFi.status() == WL_CONNECTED && savedApiKey.length() > 0 &&
-      (lastSchedFetch == 0 || millis() - lastSchedFetch >= SCHED_FETCH_MS)) {
-    lastSchedFetch = millis();
-    fetchSchedules();
   }
   flushOfflineQueue();
   int minute = t.hour() * 60 + t.minute();
@@ -717,7 +727,8 @@ void runFeedingCycle() {
           pending[slot] = { fid, millis(), 0, before, dispensed };
         }
       }
-    } else if (code <= 0 || code >= 500) {
+    } else if (code <= 0 || code >= 500 || code == 401) {
+      if (code == 401) consecutiveUnauthorized++;
       enqueueOfflineFeed(scheds[i].id, wibEpoch, dispensed);
     }
   }
@@ -731,8 +742,12 @@ void runFeedingCycle() {
     httpRequest(savedApiUrl + "/api/device/feedings/" + String(pending[j].id), "PATCH",
                 String("{\"leftover_g\":") + String(leftover, 1) + "}", &code, nullptr, savedApiKey);
     Serial.printf("Leftover PATCH %d -> %d\n", pending[j].id, code);
-    if (code > 0) pending[j].id = -1;
-    else pending[j].nextTry = millis() + 60000UL;
+    if (code == 200 || code == 400 || code == 404) {
+      pending[j].id = -1;
+    } else {
+      if (code == 401) consecutiveUnauthorized++;
+      pending[j].nextTry = millis() + 60000UL;
+    }
   }
 }
 
